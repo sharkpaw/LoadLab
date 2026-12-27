@@ -139,8 +139,9 @@ function originOf(url) {
   return m ? m[1] : '';
 }
 
+// The host the request really goes to: "http://shop.example@other.example/" is other.example
 function hostOf(url) {
-  const m = /^https?:\/\/([^/?#:]+)/i.exec(url);
+  const m = /^https?:\/\/(?:[^/?#]*@)?(\[[^\]/?#]*\]|[^/?#:@]+)/i.exec(url);
   return m ? m[1].toLowerCase() : null;
 }
 
@@ -160,6 +161,23 @@ function resolveUrl(raw, ctx, relativeTo) {
     return base.substring(0, base.lastIndexOf('/') + 1) + u.replace(/^(\.\/)+/, '');
   }
   return CONFIG.baseUrl + '/' + u;
+}
+
+// Location comes from the server, so it is resolved here as it is and never rendered.
+function redirectUrl(location, from) {
+  if (/^[a-z][a-z0-9+.-]*:/i.test(location)) return location;
+  if (location.startsWith('//')) return from.split(':')[0] + ':' + location;
+  const origin = originOf(from);
+  const base = from.slice(origin.length).split(/[?#]/)[0] || '/';
+  const [, path, rest] = /^([^?#]*)(.*)$/.exec(location);
+  if (!path) return origin + base + rest;
+  const out = [];
+  for (const part of (path[0] === '/' ? path : base.slice(0, base.lastIndexOf('/') + 1) + path).split('/').slice(1)) {
+    if (part === '..') out.pop();
+    else if (part !== '.') out.push(part);
+  }
+  if (/\/\.\.?$/.test('/' + path)) out.push('');
+  return origin + '/' + out.join('/') + rest;
 }
 
 function withQuery(url, query, ctx) {
@@ -335,10 +353,43 @@ function truncate(v, n) {
 // step executors
 // ---------------------------------------------------------------------------
 
+const REDIRECTS = [301, 302, 303, 307, 308];
+
+// k6 cannot check where a redirect leads, so its own following is off (`redirects: 0`) and every hop is requested here.
+function followRedirects(first, from, method, body, params) {
+  const start = hostOf(from);
+  let res = first;
+  let url = from;
+  for (let hop = 0; hop < 10 && REDIRECTS.indexOf(res.status) !== -1 && res.headers.Location; hop++) {
+    const next = redirectUrl(res.headers.Location, url);
+    const host = hostOf(next);
+    if (!hostAllowed(next)) {
+      console.warn(`blocked redirect to disallowed host: ${host || 'invalid URL'}`);
+      return { res, url, blocked: true };
+    }
+    const keepBody = res.status === 307 || res.status === 308;
+    // credentials stay with the first host and its subdomains, as when k6 follows
+    const keepAuth = host === start || host.endsWith('.' + start);
+    const headers = {};
+    for (const k of Object.keys(params.headers)) {
+      const name = k.toLowerCase();
+      if ((keepBody || !name.startsWith('content-')) && (keepAuth || (name !== 'authorization' && name !== 'cookie'))) headers[k] = params.headers[k];
+    }
+    params = Object.assign({}, params, { headers });
+    if (!keepBody) {
+      if (method !== 'HEAD') method = 'GET';
+      body = null;
+    }
+    url = next;
+    res = http.request(method, url, body, params);
+  }
+  return { res, url, blocked: false };
+}
+
 function httpStep(step, ctx, flowName) {
   const isPage = step.type === 'page';
   const method = isPage ? 'GET' : step.method || 'GET';
-  const url = withQuery(resolveUrl(step.url, ctx), step.query, ctx);
+  let url = withQuery(resolveUrl(step.url, ctx), step.query, ctx);
   const tags = { flow: flowName, step: step.name, name: step.name };
 
   if (!hostAllowed(url)) {
@@ -365,15 +416,18 @@ function httpStep(step, ctx, flowName) {
     }
   }
 
-  const params = { headers, tags, timeout: step.timeoutMs ? `${step.timeoutMs}ms` : CONFIG.timeout, jar: ctx.jar };
-  if (step.followRedirects === false) params.redirects = 0;
+  const params = { headers, tags, redirects: 0, timeout: step.timeoutMs ? `${step.timeoutMs}ms` : CONFIG.timeout, jar: ctx.jar };
   if (step.expectStatus && step.expectStatus.length) params.responseCallback = http.expectedStatuses(...step.expectStatus);
 
-  const res = http.request(method, url, body, params);
+  const follow = step.followRedirects !== false;
+  let res = http.request(method, url, body, params);
+  let blocked = false;
+  if (follow) ({ res, url, blocked } = followRedirects(res, url, method, body, params));
 
-  let ok = res.status !== 0 && !(res.error && res.status === 0);
+  let ok = !blocked && res.status !== 0 && !(res.error && res.status === 0);
   if (step.expectStatus && step.expectStatus.length) ok = ok && step.expectStatus.indexOf(res.status) !== -1;
-  else ok = ok && res.status < 400;
+  // a redirect left over here led nowhere (no Location, or a loop): the page was never reached
+  else ok = ok && res.status < 400 && !(follow && REDIRECTS.indexOf(res.status) !== -1);
 
   const chk = runChecks(res, step, flowName);
   ok = ok && chk.ok;
@@ -393,7 +447,7 @@ function httpStep(step, ctx, flowName) {
     status: res.status,
     durationMs: Math.round(res.timings.duration * 10) / 10,
     ok,
-    error: res.error || undefined,
+    error: blocked ? 'redirects to a host that is not allowed' : res.error || undefined,
     checks: chk.results,
     extracted: Object.fromEntries(Object.entries(ex.out).map(([k, v]) => [k, truncate(v, 300)])),
     bodyPreview: truncate(String(res.body || ''), ok ? 300 : 1500),
@@ -419,7 +473,9 @@ function loadAssets(res, pageUrl, step, ctx, flowName) {
   }
   if (!urls.length) return;
   const tags = { flow: flowName, step: `${step.name} (assets)`, name: `${step.name} (assets)` };
-  http.batch(urls.map((u) => ['GET', u, null, { tags, jar: ctx.jar, timeout: CONFIG.timeout }]));
+  const params = { headers: {}, tags, redirects: 0, jar: ctx.jar, timeout: CONFIG.timeout };
+  const found = http.batch(urls.map((u) => ['GET', u, null, params]));
+  urls.forEach((u, i) => followRedirects(found[i], u, 'GET', null, params));
 }
 
 function shouldRun(step) {

@@ -7,3 +7,20 @@ services:
   target:
     image: nginx:1.27-alpine
     restart: unless-stopped
+    configs:
+      - source: target
+        target: /etc/nginx/conf.d/default.conf
+
+configs:
+  # redirects to a page of its own, to a host the site does not list (also written with user info) and to itself
+  target:
+    content: |
+      server {
+        listen 80;
+        root /usr/share/nginx/html;
+        absolute_redirect off;
+        location = /moved { return 302 /old/../#top; }
+        location = /away { return 302 http://loadlab:8080/api/health; }
+        location = /disguised { return 302 http://target:80@loadlab:8080/api/health; }
+        location = /loop { return 302 /loop; }
+      }
