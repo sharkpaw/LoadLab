@@ -51,6 +51,19 @@ async function run(name: string, leak: boolean, workers: number, rate: number) {
   return done;
 }
 
+// A redirect inside the target is followed to the record; one that leaves the allowlist fails and is not requested.
+for (const [url, passes] of [['/moved', true], ['/away', false]] as const) {
+  const wf = await ok('POST', '/api/workflows', { siteId: site.id, name: 'Redirect ' + url, status: 'active',
+    definition: { steps: [{ type: 'request', name: 'Open', url, ...(passes ? { checks: [{ type: 'bodyContains', value: 'canary-' }] } : {}) }] } });
+  const plan = await ok('POST', '/api/plans', { name: 'Redirect ' + url, siteId: site.id,
+    config: { flows: [{ workflowId: wf.id, weight: 1 }], profile: { kind: 'constant_rate', duration: 4, rate: 4, preAllocatedVUs: 4, maxVUs: 8 } } });
+  const start = await ok('POST', '/api/plans/' + plan.id + '/start');
+  const done = await waitRun(start.id, ['completed', 'failed', 'stopped']);
+  const flow = done.summary.flows[0];
+  console.log('Redirect', url, done.id, done.status, flow);
+  assert(passes ? flow.completed > 0 && flow.aborted === 0 : flow.completed === 0 && flow.aborted > 0, 'redirect ' + url);
+}
+
 const reference = await run('Reference', false, 1, 8);
 await ok('POST', '/api/runs/' + reference.id + '/baseline', { value: true });
 await run('Isolation drill', true, 2, 8);

@@ -172,7 +172,10 @@ function targetTags(ctx) {
 }
 
 function resolveUrl(raw, ctx, relativeTo) {
-  const u = render(raw, ctx);
+  return absoluteUrl(render(raw, ctx), ctx, relativeTo);
+}
+
+function absoluteUrl(u, ctx, relativeTo) {
   if (/^https?:\/\//i.test(u)) return u;
   if (u.startsWith('//')) return (relativeTo || ctx.baseUrl).split(':')[0] + ':' + u;
   if (u.startsWith('/')) return (relativeTo ? originOf(relativeTo) : ctx.baseUrl) + u;
@@ -374,10 +377,41 @@ function inspectResponse(res, ctx, tags, method) {
   }
 }
 
+// k6 cannot check where a redirect leads. In target runs every hop is requested here, so it stays on the
+// allowlist and is searched for foreign markers. Location comes from the server and is never rendered.
+function followRedirects(first, from, method, body, params, ctx, tags) {
+  let res = first;
+  let url = from;
+  for (let hop = 0; hop < 10 && [301, 302, 303, 307, 308].indexOf(res.status) !== -1 && res.headers.Location; hop++) {
+    const next = absoluteUrl(res.headers.Location, ctx, url);
+    if (!hostAllowed(next)) {
+      console.warn(`blocked redirect to disallowed host: ${hostOf(next) || 'invalid URL'}`);
+      return { res, url, blocked: true };
+    }
+    const headers = {};
+    const keepBody = res.status === 307 || res.status === 308;
+    for (const k of Object.keys(params.headers)) {
+      const name = k.toLowerCase();
+      if (!keepBody && name.startsWith('content-')) continue;
+      if (originOf(next) !== originOf(url) && (name === 'authorization' || name === 'cookie')) continue;
+      headers[k] = params.headers[k];
+    }
+    params = { ...params, headers };
+    if (!keepBody) {
+      if (method !== 'HEAD') method = 'GET';
+      body = null;
+    }
+    url = next;
+    res = http.request(method, url, body, params);
+    inspectResponse(res, ctx, tags, method);
+  }
+  return { res, url, blocked: false };
+}
+
 function httpStep(step, ctx, flowName) {
   const isPage = step.type === 'page';
   const method = isPage ? 'GET' : step.method || 'GET';
-  const url = withQuery(resolveUrl(step.url, ctx), step.query, ctx);
+  let url = withQuery(resolveUrl(step.url, ctx), step.query, ctx);
   const tags = { ...targetTags(ctx), flow: flowName, step: step.name, name: step.name };
 
   if (!hostAllowed(url)) {
@@ -408,12 +442,15 @@ function httpStep(step, ctx, flowName) {
   if (ctx.target || step.followRedirects === false) params.redirects = 0;
   if (step.expectStatus && step.expectStatus.length) params.responseCallback = http.expectedStatuses(...step.expectStatus);
 
-  const res = http.request(method, url, body, params);
+  let res = http.request(method, url, body, params);
   inspectResponse(res, ctx, tags, method);
+  let blocked = false;
+  if (ctx.target && step.followRedirects !== false) ({ res, url, blocked } = followRedirects(res, url, method, body, params, ctx, tags));
 
-  let ok = res.status !== 0 && !(res.error && res.status === 0);
+  let ok = !blocked && res.status !== 0 && !(res.error && res.status === 0);
   if (step.expectStatus && step.expectStatus.length) ok = ok && step.expectStatus.indexOf(res.status) !== -1;
-  else ok = ok && res.status < 400;
+  // a redirect left over here led nowhere (no Location, or a loop): the page was never reached
+  else ok = ok && res.status < (ctx.target && step.followRedirects !== false ? 300 : 400);
 
   const chk = runChecks(res, step, flowName);
   ok = ok && chk.ok;
@@ -463,7 +500,8 @@ function loadAssets(res, pageUrl, step, ctx, flowName) {
     for (const u of urls) inspectResponse(http.get(u, { tags, redirects: 0, jar: ctx.jar, timeout: CONFIG.timeout }), ctx, tags, 'GET');
     return;
   }
-  http.batch(urls.map((u) => ['GET', u, null, { tags, redirects: 0, jar: ctx.jar, timeout: CONFIG.timeout }]));
+  const params = ctx.target ? { redirects: 0 } : {};
+  http.batch(urls.map((u) => ['GET', u, null, { ...params, tags, jar: ctx.jar, timeout: CONFIG.timeout }]));
 }
 
 function shouldRun(step) {

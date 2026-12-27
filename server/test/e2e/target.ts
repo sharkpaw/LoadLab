@@ -19,6 +19,8 @@ Bun.serve({
       });
     }
     if (pathname.startsWith('/missing-')) return new Response('', { status: 404 });
+    if (pathname.endsWith('/moved')) return new Response('', { status: 307, headers: { location: pathname.replace(/moved$/, 'record') } });
+    if (pathname.endsWith('/away')) return new Response('', { status: 302, headers: { location: 'https://other.example.org/' } });
     const slow = pathname.startsWith('/slow/');
     await Bun.sleep(slow ? 190 : 15);
     const tenant = slow !== pathname.endsWith('/leak') ? 'blue' : 'green';

@@ -16,8 +16,10 @@ including in distributed runs. Weights apply to VUs. Request proportions vary wi
 VU scheduling. New plans recommend constant arrival rate (open model). Check dropped iterations and
 generator CPU warnings before interpreting throughput.
 
-An empty list preserves single-site behavior. Targeted HTTP runs disable automatic redirects so each
-destination stays allowlisted and each response is visible. Model redirects explicitly with more steps.
+An empty list preserves single-site behavior. Targeted HTTP runs follow redirects one hop at a time: each
+destination must be on the allowlist and each response is searched for foreign markers. A redirect that
+leaves the allowlist, loops or names no location fails the step, so a run never measures empty redirects.
+Set `followRedirects: false` on a step to inspect the redirect itself. Page assets are not redirected.
 Run details and `summary.steps` show HTTP counts, latency and failures grouped by target and tag
 (`dimension` is `target` or `tag`). Only the first 25 names and first 25 distinct tags get separate rows.
 The overflow label is U+001F on the wire. Browser steps retain their existing separate timing semantics.
