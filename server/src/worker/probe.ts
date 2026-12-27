@@ -12,17 +12,25 @@ interface Counter { seconds: number; time: number }
 const valid = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0;
 
 // A single node, root filesystem or filtered container per endpoint.
+// `busy` is the used share of a machine whose number of cores the text does not tell (Netdata).
 export function parseProbe(text: string, time: number, previous?: Counter) {
   const reading: Reading = {};
   let counter: Counter | undefined;
+  let busy: number | undefined;
   if (text.trimStart().startsWith('{')) {
     const data = JSON.parse(text);
-    // Netdata allmetrics JSON. Require explicit units and a per-core count.
-    const cores = Object.keys(data).filter((k) => /^cpu\.cpu\d+$/.test(k)).length;
-    const idle = data['system.cpu']?.dimensions?.idle?.value;
-    if (cores && valid(idle) && idle <= 100) reading.cpuCores = cores * (1 - idle / 100);
-    for (const [name, key] of [['system.ram', 'memoryBytes'], ['disk_space._', 'diskBytes']] as const) {
-      const chart = data[name];
+    // Netdata allmetrics JSON. Require explicit units.
+    const cpu = data['system.cpu']?.dimensions;
+    // waiting for the disk is no work for the CPU; node_exporter counters are read the same way below
+    const unused = cpu?.idle?.value + (cpu?.iowait?.value ?? 0);
+    if (valid(unused)) {
+      busy = Math.max(0, 1 - unused / 100);
+      // since version 2 there is one chart per core only if "per cpu core utilization" is turned on
+      const cores = Object.keys(data).filter((k) => /^cpu\.cpu\d+$/.test(k)).length;
+      if (cores) reading.cpuCores = cores * busy;
+    }
+    // version 1 wrote the root file system as "_"
+    for (const [chart, key] of [[data['system.ram'], 'memoryBytes'], [data['disk_space./'] ?? data['disk_space._'], 'diskBytes']] as const) {
       const used = chart?.dimensions?.used?.value;
       const unit = ['bytes', 'KiB', 'MiB', 'GiB', 'TiB'].indexOf(chart?.units);
       if (valid(used) && unit >= 0) reading[key] = used * 1024 ** unit;
@@ -39,7 +47,7 @@ export function parseProbe(text: string, time: number, previous?: Counter) {
       const n = Number(raw);
       if (!valid(n)) continue;
       if (name === 'node_cpu_seconds_total' && /mode="(idle|iowait|guest|guest_nice)"/.test(labels)) continue;
-      if (name.startsWith('node_filesystem_') && !labels.includes('mountpoint="/"')) continue;
+      if (name.startsWith('node_filesystem_') && (!labels.includes('mountpoint="/"') || labels.includes('fstype="rootfs"'))) continue;
       if (name.startsWith('container_') && /(?:^|[,{])id="\/"/.test(labels)) continue;
       values.set(name, (values.get(name) ?? 0) + n);
     }
@@ -58,7 +66,7 @@ export function parseProbe(text: string, time: number, previous?: Counter) {
     reading.pgConnections = values.get('pg_stat_activity_count') ?? get('pg_stat_database_numbackends');
     for (const k of Object.keys(reading) as (keyof Reading)[]) if (!valid(reading[k])) delete reading[k];
   }
-  return { reading, counter };
+  return { reading, counter, busy };
 }
 
 type ProbeSite = { id: string; baseUrl: string; allowedHosts: string[]; probeUrl: string };
@@ -80,12 +88,17 @@ export class ResourceProbe {
   private counter?: Counter;
   private pending?: Promise<void>;
   private samples = new Map<number, Reading>();
+  private cores?: number;
   missed = 0;
 
   constructor(private site: ProbeSite, private allowed: string[]) {}
 
   sample(t: number) {
-    if (this.pending) return;
+    // the endpoint has not answered the last request yet
+    if (this.pending) {
+      this.missed++;
+      return;
+    }
     this.pending = this.read(t).catch(() => { this.missed++; }).finally(() => { this.pending = undefined; });
   }
 
@@ -100,7 +113,28 @@ export class ResourceProbe {
   private async read(t: number) {
     const file = '/run/secrets/loadlab-probes';
     const headers = probeHeaders(this.site, this.allowed, fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {});
-    const res = await fetch(this.site.probeUrl, { headers, redirect: 'error', signal: AbortSignal.timeout(950) });
+    const { reading, counter, busy } = parseProbe(await this.get(this.site.probeUrl, headers), Date.now(), this.counter);
+    this.counter = counter;
+    if (reading.cpuCores === undefined && busy !== undefined) {
+      this.cores ??= await this.netdataCores(headers).catch(() => undefined);
+      if (this.cores) reading.cpuCores = this.cores * busy;
+    }
+    if (Object.keys(reading).length) this.samples.set(t, reading);
+    else this.missed++;
+  }
+
+  /** Netdata tells the number of cores at a second address of the same server. */
+  private async netdataCores(headers: Headers): Promise<number | undefined> {
+    const url = new URL(this.site.probeUrl);
+    if (!url.pathname.endsWith('/allmetrics')) return undefined;
+    url.pathname = url.pathname.replace(/allmetrics$/, 'info');
+    url.search = '';
+    const cores = Number(JSON.parse(await this.get(url.toString(), headers)).cores_total);
+    return cores > 0 ? cores : undefined;
+  }
+
+  private async get(url: string, headers: Headers): Promise<string> {
+    const res = await fetch(url, { headers, redirect: 'error', signal: AbortSignal.timeout(950) });
     if (!res.ok || !res.body) {
       await res.body?.cancel();
       throw new Error('Probe unavailable');
@@ -119,10 +153,7 @@ export class ResourceProbe {
       }
       text += decoder.decode(value, { stream: true });
     }
-    const { reading, counter } = parseProbe(text + decoder.decode(), Date.now(), this.counter);
-    this.counter = counter;
-    if (Object.keys(reading).length) this.samples.set(t, reading);
-    else this.missed++;
+    return text + decoder.decode();
   }
 }
 

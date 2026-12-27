@@ -920,4 +920,7 @@ export const tr: Record<string, string> = {
   'HTTPS and a public host. Addresses inside the server’s own network are refused.': 'HTTPS ve herkese açık bir host. Sunucunun kendi ağındaki adresler reddedilir.',
   'Events': 'Olaylar',
   'Reference: {ref}': 'Dış kimlik: {ref}',
+  'memory': 'bellek',
+  'disk': 'disk',
+  'The resource probe sent no values for: {list}': 'Kaynak ölçüm adresi şu değerleri göndermedi: {list}',
 };

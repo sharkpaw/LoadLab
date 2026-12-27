@@ -703,6 +703,9 @@ export async function executeRun(run: RunRow, workerId: string, shard = 0): Prom
   if (probe) {
     summary.resources = { ...resourceStats(timeline.emitted), missed: probe.missed };
     if (probe.missed) warnings.push('Some resource samples are unavailable');
+    const { cpuSamples, peakMemoryBytes, peakDiskBytes } = summary.resources;
+    const absent = [!cpuSamples && 'CPU', peakMemoryBytes === null && 'memory', peakDiskBytes === null && 'disk'].filter(Boolean);
+    if (absent.length) warnings.push(`The resource probe sent no values for: ${absent.join(', ')}`);
   }
   summary.warnings = warnings;
   const gens = all.map((r) => r.generator).filter((g): g is NonNullable<ShardResult['generator']> => !!g);

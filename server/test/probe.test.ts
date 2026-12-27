@@ -1,5 +1,7 @@
 import { expect, test } from 'bun:test';
-import { parseProbe, probeHeaders, resourceStats } from '../src/worker/probe';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { parseProbe, probeHeaders, ResourceProbe, resourceStats } from '../src/worker/probe';
 
 test('node and container counters use elapsed time and ignore idle and resets', () => {
   const first = parseProbe('node_cpu_seconds_total{mode="user"} 8\nnode_cpu_seconds_total{mode="idle"} 99', 10);
@@ -12,6 +14,48 @@ test('node and container counters use elapsed time and ignore idle and resets', 
 test('Netdata allmetrics and normalized JSON discard unrecognized or negative fields', () => {
   expect(parseProbe('{"cpu.cpu0":{},"system.cpu":{"dimensions":{"idle":{"value":75}}},"system.ram":{"dimensions":{"used":{"value":2}},"units":"MiB"}}', 0).reading).toEqual({ cpuCores: 0.25, memoryBytes: 2097152 });
   expect(parseProbe('{"cpuCores":0.2,"secret":"x","diskBytes":-1}', 0).reading).toEqual({ cpuCores: 0.2 });
+});
+
+const fixture = (name: string) => readFileSync(path.join(import.meta.dir, 'fixtures', name), 'utf8');
+
+test('real Netdata 2 output: no charts per core, the root disk is "/"', () => {
+  const { reading, busy } = parseProbe(fixture('netdata-2.13.json'), 0);
+  // idle 52.21 %, waiting for the disk 3.74 %
+  expect(busy).toBeCloseTo(0.4405, 3);
+  expect(reading).toEqual({ memoryBytes: 7870.953125 * 1024 ** 2, diskBytes: 112.7986832 * 1024 ** 3 });
+});
+
+test('real node_exporter output: only the root file system, waiting is not CPU time', () => {
+  const text = fixture('node-exporter-1.13.txt');
+  const first = parseProbe(text, 0);
+  expect(first.reading.diskBytes).toBe(1.9682557952e10 - 1.3467918336e10);
+  expect(first.reading.memoryBytes).toBeGreaterThan(5e9);
+  expect(first.reading.cpuCores).toBeUndefined();
+  // one core busy for one second; idle and iowait also move on
+  const later = text.replace(/(cpu="0",mode="user"\} )(\S+)/, (_, l, v) => l + (Number(v) + 1)).replace(/(mode="(?:idle|iowait)"\} )(\S+)/g, (_, l, v) => l + (Number(v) + 5));
+  expect(parseProbe(later, 2000, first.counter).reading.cpuCores).toBeCloseTo(0.5, 5);
+  // old systems list "/" twice
+  const twice = text.replace(/^node_filesystem_size_bytes.*mountpoint="\/"\} .*$/m, (l) => `${l}\n${l.replace(/fstype="\w+"/, 'fstype="rootfs"')}`);
+  expect(parseProbe(twice, 0).reading.diskBytes).toBe(first.reading.diskBytes!);
+});
+
+test('the number of cores is asked once, next to the Netdata metrics', async () => {
+  const asked: string[] = [];
+  using server = Bun.serve({
+    port: 0,
+    fetch(req) {
+      const { pathname, search } = new URL(req.url);
+      asked.push(pathname + search);
+      return pathname === '/netdata/api/v1/info' ? Response.json({ cores_total: '6' }) : new Response(fixture('netdata-2.13.json'));
+    },
+  });
+  const probe = new ResourceProbe({ id: 'a', baseUrl: 'http://localhost', allowedHosts: [], probeUrl: `http://localhost:${server.port}/netdata/api/v1/allmetrics?format=json` }, ['localhost']);
+  for (const t of [1, 2]) {
+    probe.sample(t);
+    await probe.finish();
+    expect(probe.at(t)?.cpuCores).toBeCloseTo(6 * 0.4405, 2);
+  }
+  expect(asked).toEqual(['/netdata/api/v1/allmetrics?format=json', '/netdata/api/v1/info', '/netdata/api/v1/allmetrics?format=json']);
 });
 
 test('probe credentials require the exact registered HTTPS URL and site', () => {

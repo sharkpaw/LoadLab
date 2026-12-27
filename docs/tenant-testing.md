@@ -42,13 +42,22 @@ samples raise a warning. Use a dedicated endpoint with one of the following repr
 
 - JSON gauges such as `{"cpuCores":0.75,"memoryBytes":67108864,"diskBytes":1073741824,"pgConnections":5}`.
   CPU is consumption in cores. PostgreSQL connections are optional.
-- Prometheus text from node_exporter (non-idle CPU counter deltas, total minus available memory,
+- Prometheus text from node_exporter (CPU counter deltas without idle and iowait, total minus available memory,
   root filesystem size minus free bytes), or cAdvisor CPU usage, working set and filesystem usage.
   Filter cAdvisor to the intended leaf containers upstream to avoid double counting.
   Normalized gauges `loadlab_cpu_cores`, `loadlab_memory_bytes`, `loadlab_disk_bytes` and PostgreSQL
   `pg_stat_activity_count` or `pg_stat_database_numbackends` are also accepted.
-- Netdata `/api/v1/allmetrics?format=json` with per-core charts, system CPU idle percentage,
-  system RAM used and root disk space used in binary units. Check the exporter chart names and units.
+  A node_exporter in a container only sees the disk of the machine with
+  `-v /:/host:ro,rslave` and `--path.rootfs=/host`. Without them there is no disk value.
+- Netdata `/api/v1/allmetrics?format=json`: system CPU without idle and iowait, system RAM used and root disk
+  space used in binary units. Netdata 2 has no charts per core by default, so the worker asks
+  `/api/v1/info` on the same server once for the number of cores, with the same credentials. A proxy in front
+  has to allow both addresses.
+
+Tested with node_exporter 1.13.1 and Netdata 2.13.1 (`server/test/e2e/exporters.ts`). node_exporter matches the kernel's
+own counters. Netdata gives a percentage of the CPU time that the machine got, so on a virtual machine whose host is
+overloaded its value is too high. Prefer node_exporter for capacity estimates. If the endpoint lacks a value, the run
+shows a warning that names it.
 
 For bearer authentication, mount a read-only secret at `/run/secrets/loadlab-probes` on every worker.
 Use a protected JSON file keyed by site UUID. Each value contains the exact registered HTTPS `url`

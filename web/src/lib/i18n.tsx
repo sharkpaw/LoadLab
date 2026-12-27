@@ -104,6 +104,10 @@ export function tServer(s: string | null | undefined): string {
   if ((m = /^Load generator \(k6\) CPU reached (\d+)% \((\S+) cores\)/.exec(s))) {
     return t('Load generator (k6) CPU reached {pct}% ({cores} cores). Results may be limited by the load generator; give the worker more CPU.', { pct: m[1], cores: m[2] });
   }
+  if ((m = /^The resource probe sent no values for: (.*)$/.exec(s))) {
+    const names: Record<string, string> = { CPU: 'CPU', memory: t('memory'), disk: t('disk') };
+    return t('The resource probe sent no values for: {list}', { list: m[1].split(', ').map((x) => names[x] ?? x).join(', ') });
+  }
   if ((m = /^k6 exit code: (.*)$/.exec(s))) return t('k6 exit code: {code}', { code: m[1] });
   if ((m = /^Worker (\S+): ([\s\S]*)$/.exec(s))) return t('Worker {worker}: {message}', { worker: m[1], message: tServer(m[2]) });
   if ((m = /^Worker (\S+) stopped responding$/.exec(s))) return t('Worker {worker} stopped responding', { worker: m[1] });

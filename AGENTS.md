@@ -63,6 +63,8 @@ BASE_URL=http://localhost:8080 TARGET_URL=http://target:8080 ADMIN_PASSWORD=… 
 BASE_URL=http://localhost:8080 TARGET_URL=http://target:8080 ADMIN_PASSWORD=… bun server/test/e2e/api.ts
 # webhooks (same target; start LoadLab with WEBHOOK_PRIVATE_HOSTS=target)
 BASE_URL=http://localhost:8080 TARGET_URL=http://target:8080 ADMIN_PASSWORD=… bun server/test/e2e/webhooks.ts
+# resource probe against a real node_exporter and Netdata; the header of the script shows the variables
+bun server/test/e2e/exporters.ts
 # unattended install in its own stack
 docker build -t loadlab:test . && LOADLAB_IMAGE=loadlab:test bun server/test/e2e/install.ts
 ```
