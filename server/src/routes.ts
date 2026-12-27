@@ -75,10 +75,13 @@ export function registerRoutes(app: FastifyInstance) {
   // OAuth discovery for MCP clients: RFC 9728 protected-resource and RFC 8414 authorization-server metadata
   app.route({ method: ['GET', 'HEAD'], url: '/.well-known/*', handler: authHandler });
 
-  app.get('/api/health', async () => {
-    await db.execute(sql`SELECT 1`);
-    await redis.ping();
-    return { ok: true };
+  // Liveness: the process answers. Restarting would not fix a database that is down, so that is not checked here.
+  app.get('/api/health', async () => ({ ok: true }));
+  // Readiness: requests can be served
+  app.get('/api/ready', async (_req, reply) => {
+    const check = (p: Promise<unknown>) => Promise.race([p.then(() => true), new Promise<false>((r) => setTimeout(() => r(false), 2000))]).catch(() => false);
+    const [postgres, cache] = await Promise.all([check(db.execute(sql`SELECT 1`)), check(redis.ping())]);
+    return reply.code(postgres && cache ? 200 : 503).send({ ok: postgres && cache, postgres, redis: cache });
   });
 
   app.register(async (api) => {

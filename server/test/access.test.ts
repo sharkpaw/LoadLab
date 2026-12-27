@@ -46,8 +46,8 @@ describe('endpoint table', () => {
     });
     registerRoutes(app);
     await app.ready();
-    // these answer without requireAuth: Better Auth has its own rules, health tells nothing
-    const open = [...routes].filter((r) => /^\w+ (\/api\/auth\/\*|\/\.well-known\/\*|\/api\/health)$/.test(r));
+    // these answer without requireAuth: Better Auth has its own rules, the health endpoints tell nothing
+    const open = [...routes].filter((r) => /^\w+ (\/api\/auth\/\*|\/\.well-known\/\*|\/api\/(health|ready))$/.test(r));
     expect([...routes].filter((r) => !open.includes(r)).sort()).toEqual(Object.keys(ENDPOINTS).sort());
     // and nobody gets past them without signing in
     for (const r of Object.keys(ENDPOINTS)) {

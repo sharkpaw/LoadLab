@@ -6,7 +6,8 @@ import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { createEnv } from '@t3-oss/env-core';
 import { count } from 'drizzle-orm';
 import { z } from 'zod';
-import { config, onInvalidEnv } from './config.js';
+import { config, onInvalidEnv, withSecretFiles } from './config.js';
+import { SCOPES } from './access.js';
 import { db } from './db.js';
 import { redis } from './redis.js';
 import { passwordChangedMail, passwordResetMail, sendMail } from './mailer.js';
@@ -20,8 +21,14 @@ export const authEnv = createEnv({
       .min(32, 'must be at least 32 characters (e.g. openssl rand -hex 32)'),
     ADMIN_EMAIL: z.email().default('admin@example.com'),
     ADMIN_PASSWORD: z.string().min(10, 'must be at least 10 characters').optional(),
+    /** The first API key, chosen by whoever installs LoadLab (see lib/bootstrap.ts) */
+    BOOTSTRAP_API_KEY: z
+      .string()
+      .regex(/^ll_[A-Za-z0-9_-]{32,200}$/, 'must be ll_ followed by at least 32 random letters, digits, _ or -')
+      .optional(),
+    BOOTSTRAP_API_KEY_SCOPE: z.enum(SCOPES).default('admin'),
   },
-  runtimeEnv: process.env,
+  runtimeEnv: withSecretFiles(process.env, ['BETTER_AUTH_SECRET', 'ADMIN_PASSWORD', 'BOOTSTRAP_API_KEY']),
   emptyStringAsUndefined: true,
   onValidationError: onInvalidEnv,
 });

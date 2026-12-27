@@ -119,6 +119,8 @@ Open <http://localhost:8080> and sign in as `admin@example.com` (or your `ADMIN_
 3. Set `ADMIN_EMAIL`. Coolify generates `SERVICE_PASSWORD_POSTGRES`, `SERVICE_HEX_64_AUTH` and `SERVICE_PASSWORD_ADMIN`; your first password is `SERVICE_PASSWORD_ADMIN`.
 4. Deploy, sign in, then change your password and enable 2FA under **Settings**.
 
+For servers managed by another panel or script, `docker-compose.managed.yml` installs LoadLab without a terminal: [Run LoadLab from another system](docs/managed-install.md).
+
 Prebuilt multi-arch images are published to `ghcr.io/sharkpaw/loadlab` for every release.
 
 ## Use it with AI agents (MCP)
@@ -213,6 +215,8 @@ All variables are validated at startup with [t3-env](https://github.com/t3-oss/t
 | `MCP_ALLOW_DEBUG` | `true` | Allow MCP clients to start 1-iteration debug runs |
 | `MCP_OAUTH` | `true` | OAuth 2.1 sign-in for MCP clients (needs an HTTPS `PUBLIC_URL` or localhost) |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_SECURE` / `SMTP_USER` / `SMTP_PASS` / `SMTP_FROM` | — / 587 / false | Optional SMTP for password-reset mail. Without it, reset links go to the API log (`docker compose logs loadlab \| grep "reset link"`) |
+| `*_FILE` | — | Reads a secret from a file: `BETTER_AUTH_SECRET_FILE`, `ADMIN_PASSWORD_FILE`, `DATABASE_URL_FILE`, `DATABASE_PASSWORD_FILE`, `REDIS_URL_FILE`, `MCP_TOKEN_FILE`, `SMTP_PASS_FILE` |
+| `BOOTSTRAP_API_KEY_FILE` / `BOOTSTRAP_API_KEY_SCOPE` | — / `admin` | First API key for [installs without a terminal](docs/managed-install.md) |
 | `TZ` | `UTC` | Time zone (cron schedules) |
 
 ## Development

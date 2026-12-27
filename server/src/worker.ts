@@ -1,5 +1,6 @@
 import os from 'node:os';
-import { existsSync } from 'node:fs';
+import path from 'node:path';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { config, env } from './lib/config.js';
 import { and, asc, eq, gt, inArray, lte, or } from 'drizzle-orm';
@@ -98,8 +99,15 @@ async function main() {
 
   // `busyWith` marks the worker busy right after a claim, before the next 5 s beat
   const hb = async (busyWith?: string) => {
-    await redis.set(keys.workerHb(workerId), JSON.stringify({ activeRun: busyWith ?? active?.id ?? null, browser: hasBrowser, at: Date.now() }), 'EX', 30).catch(() => {});
+    try {
+      await redis.set(keys.workerHb(workerId), JSON.stringify({ activeRun: busyWith ?? active?.id ?? null, browser: hasBrowser, at: Date.now() }), 'EX', 30);
+      // the container health check looks at the age of this file
+      writeFileSync(path.join(config.workDir, 'alive'), '');
+    } catch {
+      /* the next beat tries again */
+    }
   };
+  mkdirSync(config.workDir, { recursive: true });
   await hb();
   setInterval(hb, 5000).unref();
 

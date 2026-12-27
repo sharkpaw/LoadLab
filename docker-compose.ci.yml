@@ -7,3 +7,10 @@ services:
   target:
     image: nginx:1.27-alpine
     restart: unless-stopped
+  # answers JSON, accepts a sign-in and fails on request
+  target-api:
+    image: oven/bun:1.4.3-alpine
+    user: bun
+    command: ["bun", "/target.ts"]
+    volumes: ["./server/test/e2e/target.ts:/target.ts:ro"]
+    restart: unless-stopped

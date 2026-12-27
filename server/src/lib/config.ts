@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createEnv } from '@t3-oss/env-core';
@@ -17,6 +18,40 @@ export function onInvalidEnv(issues: readonly { message: string; path?: readonly
   process.exit(1);
 }
 
+/**
+ * Secrets can come from files (Docker and Kubernetes secrets): NAME_FILE=/run/secrets/x sets NAME.
+ * The values are not copied into process.env, so child processes and `docker inspect` don't show them.
+ */
+export function withSecretFiles(source: NodeJS.ProcessEnv, names: readonly string[]): NodeJS.ProcessEnv {
+  const out = { ...source };
+  const issues: { message: string; path: string[] }[] = [];
+  for (const name of names) {
+    const file = source[`${name}_FILE`];
+    if (!file) continue;
+    const fail = (message: string) => issues.push({ message, path: [`${name}_FILE`] });
+    if (source[name]) {
+      fail(`cannot be used together with ${name}`);
+      continue;
+    }
+    try {
+      out[name] = readFileSync(file, 'utf8').replace(/\r?\n$/, '');
+      if (!out[name]) fail(`${file} is empty`);
+    } catch (err) {
+      fail(`cannot read ${file} (${(err as NodeJS.ErrnoException).code ?? 'error'})`);
+    }
+  }
+  if (issues.length) onInvalidEnv(issues);
+  return out;
+}
+
+/** Puts a separately supplied password into the connection string. */
+export function withPassword(databaseUrl: string, password: string | undefined): string {
+  if (!password) return databaseUrl;
+  const url = new URL(databaseUrl);
+  url.password = encodeURIComponent(password);
+  return url.toString();
+}
+
 const int = (def: number) => z.coerce.number().int().min(0).default(def);
 const flag = (def: boolean) => z.stringbool().default(def);
 
@@ -28,6 +63,8 @@ export const env = createEnv({
     LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
     WORKER_ID: z.string().optional(),
     DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/, error: (iss) => (iss.input === undefined ? 'is required' : 'must be a postgres:// URL') }),
+    /** Used instead of a password in DATABASE_URL, mostly as DATABASE_PASSWORD_FILE */
+    DATABASE_PASSWORD: z.string().optional(),
     REDIS_URL: z.url({ protocol: /^rediss?$/, error: 'must be a redis:// URL' }).default('redis://localhost:6379'),
     PUBLIC_URL: z.url().optional(),
     TRUSTED_ORIGINS: z.string().default(''),
@@ -53,7 +90,7 @@ export const env = createEnv({
     /** Chromium for browser workflows; a worker only takes browser runs when this file exists. */
     K6_BROWSER_EXECUTABLE_PATH: z.string().default('/usr/bin/chromium-browser'),
   },
-  runtimeEnv: process.env,
+  runtimeEnv: withSecretFiles(process.env, ['DATABASE_URL', 'DATABASE_PASSWORD', 'REDIS_URL', 'MCP_TOKEN', 'SMTP_PASS']),
   emptyStringAsUndefined: true,
   onValidationError: onInvalidEnv,
 });
@@ -63,7 +100,7 @@ const trimSlash = (u: string) => u.replace(/\/$/, '');
 export const config = {
   root,
   port: env.PORT,
-  databaseUrl: env.DATABASE_URL,
+  databaseUrl: withPassword(env.DATABASE_URL, env.DATABASE_PASSWORD),
   redisUrl: env.REDIS_URL,
   publicUrl: trimSlash(env.PUBLIC_URL ?? 'http://localhost:8080'),
   /** Additional origins the panel is accessed from (comma-separated), e.g. a second domain */

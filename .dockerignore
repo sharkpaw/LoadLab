@@ -4,3 +4,4 @@ graft
 .git
 .env
 *.har
+secrets

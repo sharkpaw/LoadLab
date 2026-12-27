@@ -15,6 +15,7 @@ A self-hosted load-testing platform on top of [k6](https://github.com/grafana/k6
 | `server/src/mcp.ts` | MCP server (Streamable HTTP, stateless). Tools call the same services as REST |
 | `server/src/lib/services.ts` | **All business logic** (sites, workflows, plans, runs, system). REST and MCP are thin wrappers |
 | `server/src/lib/endpoints.ts`, `lib/access.ts` | The scope every REST endpoint and MCP tool needs, and the caller of the current request (`currentAccess()`) |
+| `server/src/lib/bootstrap.ts` | First admin and first API key at startup; restarts create nothing twice |
 | `server/src/lib/auth.ts`, `lib/mailer.ts`, `cli.ts` | Better Auth setup (2FA, rate limits, reset mail), optional SMTP with log fallback, admin CLI |
 | `server/src/lib/compiler.ts` | Plan + workflows → k6 runner config (profiles → scenarios, includes, host allowlist, limits) |
 | `server/src/lib/schemas.ts` | Zod schemas for the workflow DSL and plan config, plus the DSL docs shown to users/LLMs |
@@ -24,7 +25,8 @@ A self-hosted load-testing platform on top of [k6](https://github.com/grafana/k6
 | `server/src/worker/aggregator.ts` | Parses k6 JSON output (via a FIFO) into per-second slices and per-step histograms; `Timeline` merges slices from one or more workers into chart buckets |
 | `server/k6/runner.js` | Generic k6 script that **interprets** the workflow DSL. Runs inside k6 (Sobek JS), not Node/Bun: only `k6/*` imports |
 | `web/src/` | React 19 + Vite + Tailwind 4 dashboard. `lib/i18n.tsx` + `locales/tr.ts` for translations |
-| `docker-compose.yml` | Coolify-compatible stack (`expose`, `SERVICE_*` magic secrets). `docker-compose.local.yml` adds ports, `docker-compose.ci.yml` adds a target site |
+| `docker-compose.yml` | Coolify-compatible stack (`expose`, `SERVICE_*` magic secrets). `docker-compose.local.yml` adds ports, `docker-compose.ci.yml` adds target sites |
+| `docker-compose.managed.yml` | Standalone stack for unattended installs: secrets from files, read-only containers without root (`docs/managed-install.md`) |
 
 ## Commands
 
@@ -51,6 +53,8 @@ cp .env.example .env && docker compose up -d --build     # http://localhost:8080
 BASE_URL=http://localhost:8080 TARGET_URL=http://target ADMIN_PASSWORD=… bun server/test/e2e/smoke.ts
 # scopes and site limits of API keys; needs the target of docker-compose.demo.yml
 BASE_URL=http://localhost:8080 TARGET_URL=http://target:8080 ADMIN_PASSWORD=… bun server/test/e2e/keys.ts
+# unattended install in its own stack
+docker build -t loadlab:test . && LOADLAB_IMAGE=loadlab:test bun server/test/e2e/install.ts
 ```
 
 CI (`.github/workflows/ci.yml`) runs all of the above on every push and PR, then boots the stack in Docker and runs the smoke test.
@@ -60,7 +64,7 @@ CI (`.github/workflows/ci.yml`) runs all of the above on every push and PR, then
 - **Language:** code, comments, logs, API errors and docs are English. UI text is English source strings wrapped in `t('…')` (or `msg('…')` inside constant arrays, translated at render). Add the Turkish entry to `web/src/locales/tr.ts` in the same change.
 - **Server-generated text** shown in the UI (stop reasons, warnings, breach reasons) is English; `tServer()` in `web/src/lib/i18n.tsx` translates the known patterns. If you change one of those strings on the server, update the pattern too.
 - **Database:** change `src/db/schema.ts`, then generate a migration and commit both. Columns are camelCase in TS and snake_case in SQL (`casing: 'snake_case'`). In correlated subqueries written with `sql\`\`` on single-table selects, qualify the outer column explicitly (`"sites"."id"`): Drizzle does not qualify columns there.
-- **Environment:** never read `process.env` directly. Add new variables to the t3-env schema in `server/src/lib/config.ts` (shared) or `authEnv` in `lib/auth.ts` (API only), and document them in `.env.example` and the README.
+- **Environment:** never read `process.env` directly. Add new variables to the t3-env schema in `server/src/lib/config.ts` (shared) or `authEnv` in `lib/auth.ts` (API only), and document them in `.env.example` and the README. A secret also goes into the `withSecretFiles` list next to the schema, so `NAME_FILE` works.
 - **Business logic** goes in `services.ts` so REST and MCP behave the same. Throw `HttpError(status, message, details?)` for user-facing errors.
 - **Colors:** use the theme tokens (`bg-surface`, `text-ink-2`, `text-tint-blue`, `SERIES.s1` …), never hex values in components. Light-theme values live in `web/src/index.css` under `:root[data-theme='light']`.
 - **Distributed runs** (`options.workers` > 1 → `runs.shards`): shard 0 is the lead worker and owns the run row; helpers claim slots with Redis `SET NX`, run k6 with `--paused` + execution segments, and send slices/steps/final state to the lead through a Redis list (`keys.inbox`). Only the lead writes to `runs`/`run_metrics`. Anything a run reports (summary fields, warnings) must be mergeable across workers.

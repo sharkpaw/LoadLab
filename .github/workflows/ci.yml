@@ -71,7 +71,11 @@ jobs:
           SERVICE_PASSWORD_POSTGRES: x
           SERVICE_HEX_64_AUTH: x
           SERVICE_PASSWORD_ADMIN: x
-        run: docker compose -f docker-compose.yml config --quiet
+          LOADLAB_IMAGE: x
+          PUBLIC_URL: http://localhost
+        run: |
+          docker compose -f docker-compose.yml config --quiet
+          docker compose -f docker-compose.managed.yml config --quiet
 
   e2e:
     name: End-to-end (Docker + k6)
@@ -115,6 +119,23 @@ jobs:
           BASE_URL: http://localhost:8080
           ADMIN_PASSWORD: ${{ env.SERVICE_PASSWORD_ADMIN }}
         run: bun test/e2e/oauth.ts
+
+      - name: API key scopes and site limits
+        working-directory: server
+        env:
+          BASE_URL: http://localhost:8080
+          TARGET_URL: http://target-api:8080
+          ADMIN_PASSWORD: ${{ env.SERVICE_PASSWORD_ADMIN }}
+        run: bun test/e2e/keys.ts
+
+      - name: Unattended install
+        env:
+          # the job's compose settings belong to the other stack
+          COMPOSE_FILE: ""
+          LOADLAB_IMAGE: loadlab:ci
+        run: |
+          docker build -t loadlab:ci .
+          bun server/test/e2e/install.ts
 
       - name: Service logs
         if: failure()

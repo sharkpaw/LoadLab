@@ -117,6 +117,8 @@ docker compose up -d --build
 3. `ADMIN_EMAIL`'i ayarlayın. `SERVICE_PASSWORD_POSTGRES`, `SERVICE_HEX_64_AUTH` ve `SERVICE_PASSWORD_ADMIN` Coolify tarafından üretilir; ilk giriş şifreniz `SERVICE_PASSWORD_ADMIN`'dir.
 4. Deploy edin, giriş yapın, sonra **Ayarlar**'dan şifrenizi değiştirip 2FA'yı açın.
 
+Başka bir panelin ya da betiğin yönettiği sunucularda `docker-compose.managed.yml` LoadLab'i terminal gerektirmeden kurar: [LoadLab'i başka bir sistemden yönetmek](docs/managed-install.md) (İngilizce).
+
 Her sürümde çok mimarili hazır imaj `ghcr.io/sharkpaw/loadlab` adresine yayınlanır.
 
 ## Yapay zekâ ajanlarıyla kullanım (MCP)
@@ -211,6 +213,8 @@ Tüm değişkenler açılışta [t3-env](https://github.com/t3-oss/t3-env) ve zo
 | `MCP_ALLOW_DEBUG` | `true` | MCP istemcilerinin 1 iterasyonluk deneme çalıştırabilmesi |
 | `MCP_OAUTH` | `true` | MCP istemcileri için OAuth 2.1 girişi (HTTPS `PUBLIC_URL` ya da localhost gerekir) |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_SECURE` / `SMTP_USER` / `SMTP_PASS` / `SMTP_FROM` | — / 587 / false | Şifre sıfırlama e-postası için isteğe bağlı SMTP. Yoksa bağlantı API günlüğüne yazılır (`docker compose logs loadlab \| grep "reset link"`) |
+| `*_FILE` | — | Gizli değeri dosyadan okur: `BETTER_AUTH_SECRET_FILE`, `ADMIN_PASSWORD_FILE`, `DATABASE_URL_FILE`, `DATABASE_PASSWORD_FILE`, `REDIS_URL_FILE`, `MCP_TOKEN_FILE`, `SMTP_PASS_FILE` |
+| `BOOTSTRAP_API_KEY_FILE` / `BOOTSTRAP_API_KEY_SCOPE` | — / `admin` | [Terminalsiz kurulum](docs/managed-install.md) için ilk API anahtarı |
 | `TZ` | `UTC` | Saat dilimi (cron zamanlamaları) |
 
 ## Geliştirme
