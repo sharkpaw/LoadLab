@@ -19,25 +19,25 @@
     "admin": "bun src/cli.ts"
   },
   "dependencies": {
-    "@better-auth/mcp": "1.7.10",
-    "@better-auth/oauth-provider": "1.7.10",
-    "@fastify/static": "10.1.8",
-    "@modelcontextprotocol/sdk": "1.32.2",
+    "@better-auth/mcp": "1.7.32",
+    "@better-auth/oauth-provider": "1.7.32",
+    "@fastify/static": "11.0.0",
+    "@modelcontextprotocol/sdk": "1.32.3",
     "@t3-oss/env-core": "0.13.11",
-    "better-auth": "1.7.10",
-    "cron-parser": "5.10.2",
-    "drizzle-orm": "0.45.3",
-    "fastify": "5.12.7",
-    "ioredis": "5.11.1",
-    "nodemailer": "9.1.1",
+    "better-auth": "1.7.32",
+    "cron-parser": "5.12.0",
+    "drizzle-orm": "0.45.4",
+    "fastify": "5.12.10",
+    "ioredis": "6.2.0",
+    "nodemailer": "11.1.0",
     "pg": "8.23.1",
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@types/node": "22.20.5",
+    "@types/node": "26.6.12",
     "@types/nodemailer": "^8.0.2",
     "@types/pg": "8.23.1",
     "drizzle-kit": "0.31.11",
-    "typescript": "5.9.3"
+    "typescript": "7.1.2"
   }
 }
