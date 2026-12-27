@@ -25,6 +25,7 @@ interface Point {
   bytes_in: number;
   dropped: number;
   gen_cpu: number | null;
+  resource?: { cpuCores?: number; memoryBytes?: number; diskBytes?: number; pgConnections?: number };
 }
 
 export default function RunDetailPage() {
@@ -115,7 +116,7 @@ export default function RunDetailPage() {
 
   const live = run && ACTIVE_STATUSES.includes(run.status);
   const last = points.at(-1);
-  const chartData = useMemo(() => points.map((p) => ({ ...p, err: p.err_rate * 100 })), [points]);
+  const chartData = useMemo(() => points.map((p) => ({ ...p, ...p.resource, err: p.err_rate * 100 })), [points]);
   const totals = useMemo(() => {
     const reqs = points.reduce((a, p) => a + p.rps, 0);
     const fails = points.reduce((a, p) => a + p.rps * p.err_rate, 0);
@@ -320,6 +321,16 @@ export default function RunDetailPage() {
                 <Card title={t('Error rate (%)')}>
                   <TimeChart data={chartData} area format={(v) => `${v.toFixed(2)}%`} series={[{ key: 'err', label: t('errors %'), color: SERIES.bad }]} />
                 </Card>
+                {[
+                  { key: 'cpuCores', label: t('Target CPU (cores)'), color: SERIES.s2, format: (v: number) => fmtNum(v, 3) },
+                  { key: 'memoryBytes', label: t('Target memory'), color: SERIES.s3, format: fmtBytes },
+                  { key: 'diskBytes', label: t('Disk used'), color: SERIES.s5, format: fmtBytes },
+                  { key: 'pgConnections', label: t('PostgreSQL connections'), color: SERIES.s7, format: (v: number) => fmtNum(v) },
+                ].map(({ key, label, color, format }) => chartData.some((p) => p[key as keyof NonNullable<Point['resource']>] != null) && (
+                  <Card title={label} key={key}>
+                    <TimeChart data={chartData} height={160} format={format} series={[{ key, label, color }]} />
+                  </Card>
+                ))}
                 {points.some((p) => p.gen_cpu != null) && (
                   <Card title={t('Load generator (k6) CPU %')} className="lg:col-span-2">
                     <TimeChart data={chartData} height={140} format={(v) => `${Math.round(v)}%`} series={[{ key: 'gen_cpu', label: 'k6 CPU', color: SERIES.s4 }]} />

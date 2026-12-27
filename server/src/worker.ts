@@ -15,7 +15,7 @@ let k6Version = 'unknown';
 /** Chromium is installed (the -browser image), so this worker can run browser workflows */
 const hasBrowser = existsSync(config.browserPath);
 
-const runColumns = { id: runs.id, name: runs.name, kind: runs.kind, status: runs.status, config: runs.config, shards: runs.shards, browser: runs.browser };
+const runColumns = { siteId: runs.siteId, id: runs.id, name: runs.name, kind: runs.kind, status: runs.status, config: runs.config, shards: runs.shards, browser: runs.browser };
 
 /** Workers whose heartbeat says they're free (this one included); `browser` counts only those with Chromium. */
 async function idleWorkers(): Promise<{ all: number; browser: number }> {

@@ -12,6 +12,7 @@ export interface Site {
   headers: Record<string, string>;
   variables: Record<string, string>;
   datasets: Record<string, Record<string, unknown>[]>;
+  probeUrl?: string | null;
   targets?: { name: string; baseUrl: string; tag: string; weight: number; variables: Record<string, string> }[];
   workflowCount?: number;
   runCount?: number;
@@ -26,6 +27,7 @@ export function SiteForm({ site, onSaved, compact }: { site?: Site; onSaved: (s:
   const [hosts, setHosts] = useState((site?.allowedHosts ?? []).join(', '));
   const [headers, setHeaders] = useState(site?.headers ?? {});
   const [variables, setVariables] = useState(site?.variables ?? {});
+  const [probeUrl, setProbeUrl] = useState(site?.probeUrl ?? '');
   const [targets, setTargets] = useState(JSON.stringify(site?.targets ?? [], null, 2));
   const [datasets, setDatasets] = useState(JSON.stringify(site?.datasets ?? {}, null, 2));
   const [error, setError] = useState<string | null>(null);
@@ -57,6 +59,7 @@ export function SiteForm({ site, onSaved, compact }: { site?: Site; onSaved: (s:
       variables,
       datasets: ds,
       targets: rows,
+      probeUrl: probeUrl.trim() || null,
     };
     setBusy(true);
     try {
@@ -86,6 +89,9 @@ export function SiteForm({ site, onSaved, compact }: { site?: Site; onSaved: (s:
       </Field>
       {!compact && (
         <>
+          <Field label={t('Resource probe URL')} hint={t('Optional JSON or Prometheus endpoint on an allowed host. Keep credentials in worker secrets.')}>
+            <Input type="url" value={probeUrl} onChange={(e) => setProbeUrl(e.target.value)} placeholder="https://example.com/metrics" />
+          </Field>
           <Field label={t('Targets (JSON)')} hint={t('Each VU keeps one weighted target. Allow its host above. Use public variables only. The first 25 names and tags are shown separately.')}>
             <Textarea rows={6} value={targets} onChange={(e) => setTargets(e.target.value)} />
             <code className="block break-all text-xs text-ink-3">{'[{"name":"A","baseUrl":"https://example.com","weight":1,"tag":"S","variables":{"region":"east"}}]'}</code>

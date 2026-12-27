@@ -69,6 +69,7 @@ export function t(s: string, vars?: Record<string, string | number>): string {
 
 /** Exact server messages (see server executor/services); listed so check-i18n requires their translations. */
 export const SERVER_MESSAGES = [
+  msg('Some resource samples are unavailable'),
   msg('Stopped by user'),
   msg('Canceled while queued'),
   msg('Maximum duration exceeded'),

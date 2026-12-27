@@ -83,13 +83,16 @@ function parseSite(input: unknown): SiteInput {
 }
 
 function siteValues(s: SiteInput) {
+  const allowed = siteHosts({ baseUrl: s.baseUrl, allowedHosts: s.allowedHosts ?? [] });
+  if (s.probeUrl && !hostAllowed(new URL(s.probeUrl).hostname, allowed)) throw new HttpError(400, 'Probe host is not allowed');
   try {
-    compileTargets(s.targets ?? [], siteHosts({ baseUrl: s.baseUrl, allowedHosts: s.allowedHosts ?? [] }));
+    compileTargets(s.targets ?? [], allowed);
   } catch (e) {
     if (e instanceof CompileError) throw new HttpError(400, e.message);
     throw e;
   }
   return {
+    probeUrl: s.probeUrl ?? null,
     targets: s.targets ?? [],
     name: s.name,
     baseUrl: s.baseUrl.replace(/\/$/, ''),
@@ -646,6 +649,7 @@ export async function runMetricsList(id: string) {
       dropped: m.dropped,
       checks_fail: m.checksFail,
       gen_cpu: m.genCpu,
+      resource: m.resource,
     })
     .from(m)
     .where(eq(m.runId, asUuid(id, 'run')))

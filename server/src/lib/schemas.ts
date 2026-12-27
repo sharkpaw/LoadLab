@@ -271,6 +271,7 @@ const TargetSchema = z.object({
 export type Target = z.infer<typeof TargetSchema>;
 
 export const SiteInputSchema = z.object({
+  probeUrl: z.string().url().max(2048).regex(/^https?:\/\/[a-zA-Z0-9.-]+(:\d+)?(\/[^?#\\\s]*)?(\?format=(json|prometheus))?$/).nullable().optional(),
   targets: z.array(TargetSchema).max(2000).refine((a) => new Set(a.map((x) => x.name)).size === a.length, 'duplicate target names').optional(),
   name: z.string().min(1).max(120),
   baseUrl: z.string().url().refine((u) => /^https?:\/\//.test(u), 'must be http(s)'),

@@ -100,6 +100,7 @@ function exactQuantile(sorted: number[], q: number): number | null {
 }
 
 export interface Bucket {
+  resource?: import('./probe.js').Reading;
   t: number;
   ts: string;
   vus: number;

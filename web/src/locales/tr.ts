@@ -1,6 +1,13 @@
 // Turkish UI strings. Keys are the English source strings passed to t()/msg().
 // Run `bun run i18n:check` after adding UI text.
 export const tr: Record<string, string> = {
+  'Some resource samples are unavailable': 'Bazı kaynak ölçümleri alınamadı',
+  'Target CPU (cores)': 'Hedef işlemcisi (çekirdek)',
+  'Target memory': 'Hedef belleği',
+  'Disk used': 'Kullanılan disk',
+  'PostgreSQL connections': 'PostgreSQL bağlantıları',
+  'Resource probe URL': 'Kaynak ölçüm adresi',
+  'Optional JSON or Prometheus endpoint on an allowed host. Keep credentials in worker secrets.': 'İzin verilen bir adreste isteğe bağlı JSON veya Prometheus kaynağı. Erişim bilgilerini çalışanın gizli dosyasında saklayın.',
   'Targets': 'Hedefler',
   'Target tags': 'Hedef etiketleri',
   'Others': 'Diğerleri',

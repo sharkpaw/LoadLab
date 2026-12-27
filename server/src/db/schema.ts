@@ -3,6 +3,7 @@
 // Column names become snake_case automatically via drizzle `casing: 'snake_case'`.
 import { sql } from 'drizzle-orm';
 import { bigint, bigserial, boolean, check, index, integer, jsonb, pgTable, primaryKey, real, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import type { Reading } from '../worker/probe.js';
 import type { RunnerConfig } from '../lib/compiler.js';
 import type { PlanConfig, Target, WorkflowDefinition } from '../lib/schemas.js';
 
@@ -21,6 +22,7 @@ export const sites = pgTable('sites', {
   allowedHosts: text().array().notNull().default(sql`'{}'::text[]`),
   headers: jsonb().$type<Record<string, string>>().notNull().default({}),
   variables: jsonb().$type<Record<string, string>>().notNull().default({}),
+  probeUrl: text(),
   targets: jsonb().$type<Target[]>().notNull().default([]),
   datasets: jsonb().$type<Record<string, Record<string, unknown>[]>>().notNull().default({}),
   createdAt: createdAt(),
@@ -146,6 +148,7 @@ export const runMetrics = pgTable(
     dropped: integer().notNull().default(0),
     checksFail: integer().notNull().default(0),
     genCpu: real(),
+    resource: jsonb().$type<Reading>(),
   },
   (t) => [primaryKey({ columns: [t.runId, t.t] })],
 );

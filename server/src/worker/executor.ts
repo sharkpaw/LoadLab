@@ -6,13 +6,15 @@ import path from 'node:path';
 import { config } from '../lib/config.js';
 import { and, eq, inArray } from 'drizzle-orm';
 import { db } from '../lib/db.js';
-import { runMetrics, runs } from '../db/schema.js';
+import { ResourceProbe, resourceStats } from './probe.js';
+import { runMetrics, runs, sites } from '../db/schema.js';
 import { createRedis, keys, redis } from '../lib/redis.js';
 import { cgroupInfo, ProcSampler } from '../lib/sysinfo.js';
 import type { RunnerConfig } from '../lib/compiler.js';
 import { Aggregator, round, sliceToWire, Timeline, type AggState, type Bucket, type Slice, type StepState, type WindowStats } from './aggregator.js';
 
 export interface RunRow {
+  siteId: string;
   id: string;
   name: string;
   kind: string;
@@ -79,6 +81,7 @@ async function insertBuckets(runId: string, buckets: Bucket[]) {
       dropped: b.dropped,
       checksFail: b.checks_fail,
       genCpu: b.gen_cpu,
+      resource: b.resource,
     }));
     await db.insert(runMetrics).values(rows).onConflictDoNothing();
   }
@@ -205,8 +208,13 @@ export async function executeRun(run: RunRow, workerId: string, shard = 0): Prom
   fs.writeFileSync(cfgPath, JSON.stringify(cfg));
   execFileSync('mkfifo', [fifo]);
 
+  // Only the lead samples, using the registered endpoint and both host lists.
+  const [site] = lead ? await db.select({ id: sites.id, probeUrl: sites.probeUrl, allowedHosts: sites.allowedHosts, baseUrl: sites.baseUrl })
+    .from(sites).where(eq(sites.id, run.siteId)) : [];
+  const probe = site?.probeUrl ? new ResourceProbe({ ...site, probeUrl: site.probeUrl }, cfg.allowedHosts) : null;
   const pending: Bucket[] = [];
   const timeline = new Timeline(n, (b) => {
+    if (probe) b.resource = probe.at(b.t);
     pending.push(b);
     publish(run.id, 'metric', b);
   });
@@ -508,9 +516,14 @@ export async function executeRun(run: RunRow, workerId: string, shard = 0): Prom
   };
 
   const hardLimitMs = (cfg.meta.estDurationSec + 600) * 1000;
+  if (probe) {
+    agg.startMs ??= startedAt;
+    probe.sample(0);
+  }
   let tick = 0;
   const timer = setInterval(() => {
     tick++;
+    probe?.sample(Math.floor((Date.now() - startedAt) / 1000));
     const s = sampler?.sample();
     const cpu = s ? round(s.cpu, 1) : null;
     agg.flush();
@@ -616,6 +629,7 @@ export async function executeRun(run: RunRow, workerId: string, shard = 0): Prom
     await drain();
     for (const i of helpers.keys()) if (!results.has(i)) warnings.push(`Worker ${helpers.get(i)} sent no results; its share of the load is missing from the summary`);
   }
+  await probe?.finish();
   timeline.flush(true);
   await insertBuckets(run.id, pending.splice(0)).catch((e) => pushLog(`[db] ${e.message}`));
 
@@ -653,6 +667,10 @@ export async function executeRun(run: RunRow, workerId: string, shard = 0): Prom
     warnings.push(`Blocked requests to hosts outside the allowed list: ${list}. Add a host to the site's allowed hosts if it belongs to the test.`);
   }
   for (const r of all) for (const w of r.warnings) warnings.push(distributed ? `Worker ${r.workerId}: ${w}` : w);
+  if (probe) {
+    summary.resources = { ...resourceStats(timeline.emitted), missed: probe.missed };
+    if (probe.missed) warnings.push('Some resource samples are unavailable');
+  }
   summary.warnings = warnings;
   const gens = all.map((r) => r.generator).filter((g): g is NonNullable<ShardResult['generator']> => !!g);
   summary.generator = gens.length
