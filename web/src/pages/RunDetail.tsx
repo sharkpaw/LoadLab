@@ -8,6 +8,7 @@ import { t, tServer } from '../lib/i18n';
 import { Alert, Badge, Button, Card, Loading, PageHeader, PassBadge, Stat, StatusBadge, cx, useToast } from '../components/ui';
 import { useConfirmStart } from '../components/StartConfirm';
 import { ChartGroup, SERIES, TimeChart } from '../components/charts';
+import { TenantCapacity } from '../components/TenantCapacity';
 import { DebugTrace, type DebugEntry } from '../components/DebugTrace';
 
 interface Point {
@@ -276,6 +277,11 @@ export default function RunDetailPage() {
       ))}
 
       {(cap || run.kind === 'breakpoint') && <CapacityCard cap={cap} live={live} breach={breach} />}
+
+      {run.status === 'completed' && s?.resources && ['constant_rate', 'constant_vus', 'breakpoint'].includes(run.kind) && (
+        <TenantCapacity key={run.id} measured={s.resources} breakpoint={run.kind === 'breakpoint'}
+          rps={run.kind === 'breakpoint' ? cap?.maxHealthy?.rps : s.rpsAvg} />
+      )}
 
       {run.kind === 'debug' ? (
         <Card title={t('Step-by-step trace')}>
