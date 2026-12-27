@@ -4,12 +4,13 @@ import { Play, Save, Trash2 } from 'lucide-react';
 import type { Me } from '../App';
 import { api, errorText } from '../lib/api';
 import { profileLabel, sourceLabel } from '../lib/constants';
-import { t } from '../lib/i18n';
+import { t, tServer } from '../lib/i18n';
 import { fmtDuration, fmtNum } from '../lib/format';
 import { Alert, Badge, Button, Card, Field, Input, Loading, NumberInput, PageHeader, Select, StatusBadge, Toggle, useLoad, useToast } from '../components/ui';
 import { useConfirmStart } from '../components/StartConfirm';
 import { PROFILE_DEFAULTS, ProfileEditor, type Profile } from '../components/ProfileEditor';
 import { RunTable } from '../components/RunTable';
+import type { Safety } from '../components/SafetyEditor';
 import type { Site } from '../components/SiteForm';
 
 interface PlanCfg {
@@ -22,7 +23,7 @@ interface PlanCfg {
 
 const EMPTY: PlanCfg = {
   flows: [],
-  profile: PROFILE_DEFAULTS.ramp,
+  profile: PROFILE_DEFAULTS.constant_rate,
   thresholds: { p95Ms: 800, errorRate: 0.01 },
   autoStop: { enabled: false, windowSec: 10, graceSec: 15 },
   options: {},
@@ -30,6 +31,20 @@ const EMPTY: PlanCfg = {
 
 const pct = (v?: number) => (v === undefined ? undefined : Math.round(v * 10000) / 100);
 const frac = (v?: number) => (v === undefined ? undefined : v / 100);
+
+/** What the site's safety limits leave for this plan. */
+function SiteLimits({ limits }: { limits?: Safety }) {
+  if (!limits) return null;
+  const parts = [
+    limits.maxVus && t('{n} virtual users', { n: fmtNum(limits.maxVus) }),
+    limits.maxRate && t('{n} requests/s', { n: fmtNum(limits.maxRate) }),
+    limits.maxDurationSec && fmtDuration(limits.maxDurationSec),
+    limits.safeMethodsOnly && t('GET and HEAD only'),
+    limits.hours && `${limits.hours.start}–${limits.hours.end} ${limits.hours.timeZone}`,
+  ].filter(Boolean);
+  if (!parts.length) return null;
+  return <p className="text-[11px] text-warn">{t('Safety limits of this site: {list}.', { list: parts.join(' · ') })}</p>;
+}
 
 export default function PlanEditorPage({ me }: { me: Me }) {
   const { id } = useParams();
@@ -249,6 +264,7 @@ export default function PlanEditorPage({ me }: { me: Me }) {
           </Card>
 
           <Card title={t('Load profile')}>
+            <p className="mb-3 text-xs text-ink-3">{t('Recommended for capacity tests: constant arrival rate (open model).')}</p>
             <ProfileEditor value={cfg.profile} onChange={(profile) => upd({ profile, ...(profile.kind === 'breakpoint' ? { autoStop: { ...cfg.autoStop, enabled: true, p95Ms: cfg.autoStop.p95Ms ?? 1500, errorRate: cfg.autoStop.errorRate ?? 0.05 } } : {}) })} />
           </Card>
         </div>
@@ -365,9 +381,15 @@ export default function PlanEditorPage({ me }: { me: Me }) {
               <Field label={t('Schedule (cron, optional)')} hint={t('E.g. 0 3 * * * → every night at 03:00 (server time). For regular benchmarks.')}>
                 <Input className="font-mono" value={schedule} onChange={(e) => (setSchedule(e.target.value), setDirty(true))} placeholder="0 3 * * *" />
               </Field>
+              {meta?.scheduleError && (
+                <Alert tone="bad" title={t('The last scheduled test did not start')}>
+                  {tServer(meta.scheduleError)}
+                </Alert>
+              )}
               <p className="text-[11px] text-ink-3">
                 {t('Server limits: up to {vus} VUs, {rate} flows/s, {dur}.', { vus: fmtNum(me.limits.maxVus), rate: fmtNum(me.limits.maxRate), dur: fmtDuration(me.limits.maxDurationSec) })}
               </p>
+              <SiteLimits limits={sites.data?.find((s) => s.id === siteId)?.limits} />
             </div>
           </Card>
         </div>

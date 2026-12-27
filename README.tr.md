@@ -66,6 +66,8 @@ Planlara geçti/kaldı eşikleri (p95, p99, hata oranı, kontrol başarısı), o
 - Server-Sent Events ile canlı grafikler, adım bazında gecikme tablosu, durum kodları ve kullanıcıların hangi adımda takıldığı.
 - **Durdur** (kibar) ve **Zorla durdur**, kuyruktan iptal, tekrar çalıştırma.
 - Herhangi iki koşuyu ya da bir koşuyu sitenin referansıyla karşılaştırma.
+- **REST API:** panelin yaptığı her şey [OpenAPI](docs/openapi.json) belgesinde. Koşuya kendi kimliğinizi yazabilir, aynı isteği güvenle yineleyebilirsiniz (`Idempotency-Key`).
+- **Webhook'lar:** test başladığında, bittiğinde, başarısız olduğunda, veri sızdırdığında ya da referanstan yavaşladığında başka bir sisteme imzalı mesaj.
 
 ## Ekran görüntüleri
 
@@ -116,6 +118,8 @@ docker compose up -d --build
 2. **loadlab** servisine alan adı atayın: `https://loadlab.ornek.com:8080`. Buradaki `:8080` proxy'nin yönlendireceği iç porttur.
 3. `ADMIN_EMAIL`'i ayarlayın. `SERVICE_PASSWORD_POSTGRES`, `SERVICE_HEX_64_AUTH` ve `SERVICE_PASSWORD_ADMIN` Coolify tarafından üretilir; ilk giriş şifreniz `SERVICE_PASSWORD_ADMIN`'dir.
 4. Deploy edin, giriş yapın, sonra **Ayarlar**'dan şifrenizi değiştirip 2FA'yı açın.
+
+Başka bir panelin ya da betiğin yönettiği sunucularda `docker-compose.managed.yml` LoadLab'i terminal gerektirmeden kurar: [LoadLab'i başka bir sistemden yönetmek](docs/managed-install.md) (İngilizce).
 
 Her sürümde çok mimarili hazır imaj `ghcr.io/sharkpaw/loadlab` adresine yayınlanır.
 
@@ -171,7 +175,9 @@ Ne OAuth ne de header destekleyen istemciler `https://loadlab.ornek.com/mcp?toke
 - **Şifremi unuttum:** Sıfırlama bağlantısı 30 dakika geçerlidir ve tek kullanımlıktır. Sıfırlama tüm oturumları kapatır ve "şifreniz değişti" bildirimi gönderir. Form e-postanın kayıtlı olup olmadığını belli etmez. SMTP yoksa bağlantı yönetici için API günlüğüne basılır.
 - **Sıkılaştırma:** Dışarıdan kayıt kapalıdır. Giriş, 2FA ve şifre sıfırlama denemeleri Redis'te hız sınırlıdır. Durum değiştiren isteklerde köken denetimi yapılır. Bir kullanıcı silindiğinde önbellekteki oturumları da kapatılır. CSP, HSTS (HTTPS'te) ve `X-Frame-Options` başlıkları ayarlıdır.
 - **Hedef güvenliği:** Testler yalnızca sitenin temel URL hostuna ve `allowedHosts` listesine gidebilir. Bu hem plan derlenirken hem de k6 çalışırken denetlenir. VU, hız ve süre `MAX_VUS`, `MAX_RATE`, `MAX_DURATION_SEC` ile sınırlıdır.
+- **Canlı sistemler:** Siteyi canlı olarak işaretlerseniz testleri varsayılan olarak yavaş, kısa ve salt okunur çalışır, istekler hata verince kendiliğinden durur ve sakin saatlerle sınırlanabilir. Ayrıntılar: [Test live systems safely](docs/managed-install.md#test-live-systems-safely) (İngilizce).
 - **MCP erişimi:** PKCE'li, açık onaylı ve token'ları `/mcp` kaynağına bağlı OAuth 2.1 ya da veritabanında yalnızca SHA-256 özeti tutulan, iptal edilebilir API anahtarları.
+- **API anahtarları** bir yetki taşır (`read`, `run`, `manage`, `admin`); belirli sitelerle ve bir bitiş tarihiyle sınırlanabilir. Ayrıntılar: [LoadLab'i başka bir sistemden yönetmek](docs/managed-install.md) (İngilizce).
 
 ### Yönetim komutları (sunucu terminali)
 
@@ -206,10 +212,13 @@ Tüm değişkenler açılışta [t3-env](https://github.com/t3-oss/t3-env) ve zo
 | `BROWSER_WORKER_REPLICAS` | `0` | Tarayıcı workflow'ları için Chromium'lu worker sayısı (`worker-browser` servisi; imaj yaklaşık 1 GB daha büyük, her tarayıcılı kullanıcı yaklaşık yarım CPU çekirdeği ve 200 MB ister) |
 | `MAX_BROWSER_VUS` | `5` | Bir testin kullanabileceği en fazla tarayıcılı kullanıcı |
 | `MAX_VUS` / `MAX_RATE` / `MAX_DURATION_SEC` | 5000 / 20000 / 14400 | Güvenlik üst sınırları |
+| `WEBHOOK_PRIVATE_HOSTS` | — | Özel ağda olsa ya da HTTP kullansa da [webhook'ların](docs/managed-install.md#webhooks) ulaşabileceği hostlar (virgülle) |
 | `MCP_ALLOW_RUN` | `false` | MCP istemcilerinin test başlatabilmesi |
 | `MCP_ALLOW_DEBUG` | `true` | MCP istemcilerinin 1 iterasyonluk deneme çalıştırabilmesi |
 | `MCP_OAUTH` | `true` | MCP istemcileri için OAuth 2.1 girişi (HTTPS `PUBLIC_URL` ya da localhost gerekir) |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_SECURE` / `SMTP_USER` / `SMTP_PASS` / `SMTP_FROM` | — / 587 / false | Şifre sıfırlama e-postası için isteğe bağlı SMTP. Yoksa bağlantı API günlüğüne yazılır (`docker compose logs loadlab \| grep "reset link"`) |
+| `*_FILE` | — | Gizli değeri dosyadan okur: `BETTER_AUTH_SECRET_FILE`, `ADMIN_PASSWORD_FILE`, `DATABASE_URL_FILE`, `DATABASE_PASSWORD_FILE`, `REDIS_URL_FILE`, `MCP_TOKEN_FILE`, `SMTP_PASS_FILE` |
+| `BOOTSTRAP_API_KEY_FILE` / `BOOTSTRAP_API_KEY_SCOPE` | — / `admin` | [Terminalsiz kurulum](docs/managed-install.md) için ilk API anahtarı |
 | `TZ` | `UTC` | Saat dilimi (cron zamanlamaları) |
 
 ## Geliştirme
@@ -239,7 +248,8 @@ Proje düzeni ve kurallar için: [AGENTS.md](AGENTS.md).
 | ✅ | Coolify uyumlu compose, çok mimarili imajlar, uçtan uca testli CI |
 | ✅ | Dağıtık koşular (tek testi birden çok worker'a yaymak) |
 | ⬜ | Ön yüz metrikleri için tarayıcı seviyesinde adımlar (k6 browser) |
-| ⬜ | Eşik aşımında bildirimler (Slack / e-posta / webhook) |
+| ✅ | Koşu sonucu, sızıntı ve gerileme için imzalı webhook'lar |
+| ⬜ | Slack ya da e-posta ile bildirim |
 | ⬜ | Daha fazla dil (katkılarınızı bekliyoruz) |
 
 ## Katkı

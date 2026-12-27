@@ -52,6 +52,7 @@ services:
       SMTP_FROM: ${SMTP_FROM:-}
       TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-1}
       MCP_TOKEN: ${MCP_TOKEN:-}
+      WEBHOOK_PRIVATE_HOSTS: ${WEBHOOK_PRIVATE_HOSTS:-}
       MCP_ALLOW_RUN: ${MCP_ALLOW_RUN:-false}
       MCP_ALLOW_DEBUG: ${MCP_ALLOW_DEBUG:-true}
       MCP_OAUTH: ${MCP_OAUTH:-true}
@@ -64,7 +65,7 @@ services:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/api/health"]
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/api/ready"]
       interval: 10s
       timeout: 3s
       retries: 10
@@ -87,6 +88,12 @@ services:
     deploy:
       replicas: ${WORKER_REPLICAS:-1}
     stop_grace_period: 70s
+    healthcheck:
+      # touched with every heartbeat to Redis
+      test: ["CMD-SHELL", "find /tmp/loadlab/alive -mmin -1 | grep -q ."]
+      interval: 15s
+      timeout: 3s
+      retries: 4
     ulimits:
       nofile:
         soft: 65535
@@ -117,6 +124,12 @@ services:
     deploy:
       replicas: ${BROWSER_WORKER_REPLICAS:-0}
     stop_grace_period: 70s
+    healthcheck:
+      # touched with every heartbeat to Redis
+      test: ["CMD-SHELL", "find /tmp/loadlab/alive -mmin -1 | grep -q ."]
+      interval: 15s
+      timeout: 3s
+      retries: 4
     # Chromium keeps page data in /dev/shm; Docker's 64 MB default crashes tabs
     shm_size: 1gb
     ulimits:

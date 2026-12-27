@@ -1,0 +1,152 @@
+{
+ "system.cpu": {
+  "name": "system.cpu",
+  "family": "cpu",
+  "context": "system.cpu",
+  "units": "percentage",
+  "last_updated": 1798373057,
+  "dimensions": {
+   "guest_nice": {
+    "name": "guest_nice",
+    "value": 0.0
+   },
+   "guest": {
+    "name": "guest",
+    "value": 0.0
+   },
+   "steal": {
+    "name": "steal",
+    "value": 0.0
+   },
+   "softirq": {
+    "name": "softirq",
+    "value": 1.5306122
+   },
+   "irq": {
+    "name": "irq",
+    "value": 0.0
+   },
+   "user": {
+    "name": "user",
+    "value": 28.0612245
+   },
+   "system": {
+    "name": "system",
+    "value": 14.4557823
+   },
+   "nice": {
+    "name": "nice",
+    "value": 0.0
+   },
+   "iowait": {
+    "name": "iowait",
+    "value": 3.7414966
+   },
+   "idle": {
+    "name": "idle",
+    "value": 52.2108844
+   }
+  }
+ },
+ "system.ram": {
+  "name": "system.ram",
+  "family": "ram",
+  "context": "system.ram",
+  "units": "MiB",
+  "last_updated": 1798373057,
+  "dimensions": {
+   "free": {
+    "name": "free",
+    "value": 329.1328125
+   },
+   "used": {
+    "name": "used",
+    "value": 7870.953125
+   },
+   "cached": {
+    "name": "cached",
+    "value": 3547.4179688
+   },
+   "buffers": {
+    "name": "buffers",
+    "value": 187.53125
+   }
+  }
+ },
+ "mem.available": {
+  "name": "mem.available",
+  "family": "overview",
+  "context": "mem.available",
+  "units": "MiB",
+  "last_updated": 1798373057,
+  "dimensions": {
+   "avail": {
+    "name": "avail",
+    "value": 3846.3476562
+   }
+  }
+ },
+ "disk_space./": {
+  "name": "disk_space./",
+  "family": "/",
+  "context": "disk.space",
+  "units": "GiB",
+  "last_updated": 1798373057,
+  "dimensions": {
+   "avail": {
+    "name": "avail",
+    "value": 74.6885223
+   },
+   "used": {
+    "name": "used",
+    "value": 112.7986832
+   },
+   "reserved_for_root": {
+    "name": "reserved for root",
+    "value": 8.8153687
+   }
+  }
+ },
+ "disk_inodes./": {
+  "name": "disk_inodes./",
+  "family": "/",
+  "context": "disk.inodes",
+  "units": "inodes",
+  "last_updated": 1798373057,
+  "dimensions": {
+   "avail": {
+    "name": "avail",
+    "value": 9538426.0
+   },
+   "used": {
+    "name": "used",
+    "value": 3568774.0
+   },
+   "reserved_for_root": {
+    "name": "reserved for root",
+    "value": 0.0
+   }
+  }
+ },
+ "system.load": {
+  "name": "system.load",
+  "family": "load",
+  "context": "system.load",
+  "units": "load",
+  "last_updated": 1798373050,
+  "dimensions": {
+   "load1": {
+    "name": "load1",
+    "value": 7.68
+   },
+   "load5": {
+    "name": "load5",
+    "value": 10.96
+   },
+   "load15": {
+    "name": "load15",
+    "value": 14.31
+   }
+  }
+ }
+}

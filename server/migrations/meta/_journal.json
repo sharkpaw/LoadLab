@@ -29,6 +29,62 @@
       "when": 1793535595067,
       "tag": "0003_run_browser",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798370024044,
+      "tag": "0004_site_targets",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798370214294,
+      "tag": "0005_resource_probe",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798372890992,
+      "tag": "0006_token_scopes",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798372891584,
+      "tag": "0007_token_scope_required",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798373502432,
+      "tag": "0008_site_safety",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798374099967,
+      "tag": "0009_webhooks",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798374100339,
+      "tag": "0010_notify_new_runs",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798374659363,
+      "tag": "0011_run_references",
+      "breakpoints": true
     }
   ]
 }

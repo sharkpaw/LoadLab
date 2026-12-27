@@ -7,6 +7,7 @@ import { parseHTML } from 'k6/html';
 import { Counter, Trend } from 'k6/metrics';
 import exec from 'k6/execution';
 import { browser } from 'k6/browser';
+import { isWrite, overridesMethod, writeAllowed } from './safety.js';
 
 const CONFIG = JSON.parse(open(__ENV.RUNNER_CONFIG));
 
@@ -139,9 +140,9 @@ function originOf(url) {
   return m ? m[1] : '';
 }
 
-// The host the request really goes to: "http://shop.example@other.example/" is other.example
+// The host the request really goes to. An address with user info is refused: "http://shop.example@other.example/" goes to other.example
 function hostOf(url) {
-  const m = /^https?:\/\/(?:[^/?#]*@)?(\[[^\]/?#]*\]|[^/?#:@]+)/i.exec(url);
+  const m = /^https?:\/\/(\[[0-9a-f:.]+\]|[^/?#:@\\\s]+)(?::\d+)?(?:[/?#]|$)/i.exec(url);
   return m ? m[1].toLowerCase() : null;
 }
 
@@ -151,16 +152,48 @@ function hostAllowed(url) {
   return ALLOWED.some((a) => a === h || (a.startsWith('*.') && (h.endsWith(a.slice(1)) || h === a.slice(2))));
 }
 
+// The site's safety limits (null = none). The compiler has checked the plan; this also covers templates and redirects.
+const GUARD = CONFIG.guard;
+function requestAllowed(method, url, headers) {
+  if (!hostAllowed(url)) return false;
+  if (!GUARD || !GUARD.safeMethodsOnly) return true;
+  return !overridesMethod(headers) && (!isWrite(method) || writeAllowed(method, url, GUARD.allowedWrites));
+}
+
+// Each VU has its own runtime. Spread consecutive global IDs across the weighted range.
+let assigned;
+function targetForVU() {
+  if (assigned !== undefined) return assigned;
+  const targets = CONFIG.targets || [];
+  const total = targets.reduce((sum, t) => sum + t.weight, 0);
+  let ticket = (((exec.vu.idInTest - 1) * 0.61803398875) % 1) * total;
+  for (const t of targets) {
+    ticket -= t.weight;
+    if (ticket < 0) {
+      if (!hostAllowed(t.baseUrl)) exec.test.abort('Target host is not allowed');
+      return (assigned = t);
+    }
+  }
+  return (assigned = null);
+}
+
+function targetTags(ctx) {
+  return ctx.target ? { ll_target: ctx.target.targetKey || '\u001f', ll_tag: ctx.target.tagKey || '\u001f' } : {};
+}
+
 function resolveUrl(raw, ctx, relativeTo) {
-  const u = render(raw, ctx);
+  return absoluteUrl(render(raw, ctx), ctx, relativeTo);
+}
+
+function absoluteUrl(u, ctx, relativeTo) {
   if (/^https?:\/\//i.test(u)) return u;
-  if (u.startsWith('//')) return (relativeTo || CONFIG.baseUrl).split(':')[0] + ':' + u;
-  if (u.startsWith('/')) return (relativeTo ? originOf(relativeTo) : CONFIG.baseUrl) + u;
+  if (u.startsWith('//')) return (relativeTo || ctx.baseUrl).split(':')[0] + ':' + u;
+  if (u.startsWith('/')) return (relativeTo ? originOf(relativeTo) : ctx.baseUrl) + u;
   if (relativeTo) {
     const base = relativeTo.split(/[?#]/)[0];
     return base.substring(0, base.lastIndexOf('/') + 1) + u.replace(/^(\.\/)+/, '');
   }
-  return CONFIG.baseUrl + '/' + u;
+  return ctx.baseUrl + '/' + u;
 }
 
 // Location comes from the server, so it is resolved here as it is and never rendered.
@@ -341,6 +374,11 @@ function runChecks(res, step, flowName) {
 
 function debugLog(entry) {
   if (!CONFIG.debug) return;
+  if (assigned && assigned.marker) {
+    delete entry.bodyPreview;
+    delete entry.extracted;
+    delete entry.url;
+  }
   console.log('__LLDBG__' + JSON.stringify(entry));
 }
 
@@ -353,10 +391,25 @@ function truncate(v, n) {
 // step executors
 // ---------------------------------------------------------------------------
 
+function inspectResponse(res, ctx, tags, method) {
+  if (!ctx.target || !ctx.target.marker || !res.body) return;
+  for (const other of CONFIG.targets) {
+    if (other === ctx.target || !res.body.includes(other.marker)) continue;
+    // Abort before checks, extraction or debug previews can copy any of the response.
+    console.error('__LLISOLATION__' + JSON.stringify({
+      target: ctx.target.name, foreign: other.name, flow: tags.flow, step: tags.step, method,
+      vu: exec.vu.idInTest, iteration: exec.vu.iterationInScenario,
+    }));
+    exec.test.abort('Isolation check failed');
+  }
+}
+
 const REDIRECTS = [301, 302, 303, 307, 308];
 
-// k6 cannot check where a redirect leads, so its own following is off (`redirects: 0`) and every hop is requested here.
-function followRedirects(first, from, method, body, params) {
+// k6 cannot check where a redirect leads, and does not count it against its rate limit. So its own following is off
+// (`redirects: 0`) and every hop is requested here: it stays on the allowlist, keeps the site's safety limits and is
+// searched for foreign markers.
+function followRedirects(first, from, method, body, params, ctx, tags) {
   const start = hostOf(from);
   let res = first;
   let url = from;
@@ -365,9 +418,13 @@ function followRedirects(first, from, method, body, params) {
     const host = hostOf(next);
     if (!hostAllowed(next)) {
       console.warn(`blocked redirect to disallowed host: ${host || 'invalid URL'}`);
-      return { res, url, blocked: true };
+      return { res, url, blocked: 'redirects to a host that is not allowed' };
     }
     const keepBody = res.status === 307 || res.status === 308;
+    if (!requestAllowed(keepBody ? method : 'GET', next, params.headers)) {
+      console.warn(`blocked ${method} redirect: not allowed by the site's safety limits`);
+      return { res, url, blocked: 'redirect not allowed by the safety limits of this site' };
+    }
     // credentials stay with the first host and its subdomains, as when k6 follows
     const keepAuth = host === start || host.endsWith('.' + start);
     const headers = {};
@@ -382,6 +439,7 @@ function followRedirects(first, from, method, body, params) {
     }
     url = next;
     res = http.request(method, url, body, params);
+    inspectResponse(res, ctx, tags, method);
   }
   return { res, url, blocked: false };
 }
@@ -390,7 +448,7 @@ function httpStep(step, ctx, flowName) {
   const isPage = step.type === 'page';
   const method = isPage ? 'GET' : step.method || 'GET';
   let url = withQuery(resolveUrl(step.url, ctx), step.query, ctx);
-  const tags = { flow: flowName, step: step.name, name: step.name };
+  const tags = { ...targetTags(ctx), flow: flowName, step: step.name, name: step.name };
 
   if (!hostAllowed(url)) {
     debugLog({ flow: flowName, step: step.name, method, url, ok: false, error: 'host not allowed' });
@@ -416,13 +474,20 @@ function httpStep(step, ctx, flowName) {
     }
   }
 
+  if (!requestAllowed(method, url, headers)) {
+    debugLog({ flow: flowName, step: step.name, method, url, ok: false, error: 'not allowed by the safety limits of this site' });
+    console.warn(`blocked ${method} request in "${step.name}": not allowed by the site's safety limits`);
+    return false;
+  }
+
   const params = { headers, tags, redirects: 0, timeout: step.timeoutMs ? `${step.timeoutMs}ms` : CONFIG.timeout, jar: ctx.jar };
   if (step.expectStatus && step.expectStatus.length) params.responseCallback = http.expectedStatuses(...step.expectStatus);
 
   const follow = step.followRedirects !== false;
   let res = http.request(method, url, body, params);
+  inspectResponse(res, ctx, tags, method);
   let blocked = false;
-  if (follow) ({ res, url, blocked } = followRedirects(res, url, method, body, params));
+  if (follow) ({ res, url, blocked } = followRedirects(res, url, method, body, params, ctx, tags));
 
   let ok = !blocked && res.status !== 0 && !(res.error && res.status === 0);
   if (step.expectStatus && step.expectStatus.length) ok = ok && step.expectStatus.indexOf(res.status) !== -1;
@@ -447,7 +512,7 @@ function httpStep(step, ctx, flowName) {
     status: res.status,
     durationMs: Math.round(res.timings.duration * 10) / 10,
     ok,
-    error: blocked ? 'redirects to a host that is not allowed' : res.error || undefined,
+    error: blocked || res.error || undefined,
     checks: chk.results,
     extracted: Object.fromEntries(Object.entries(ex.out).map(([k, v]) => [k, truncate(v, 300)])),
     bodyPreview: truncate(String(res.body || ''), ok ? 300 : 1500),
@@ -472,10 +537,18 @@ function loadAssets(res, pageUrl, step, ctx, flowName) {
     return;
   }
   if (!urls.length) return;
-  const tags = { flow: flowName, step: `${step.name} (assets)`, name: `${step.name} (assets)` };
+  const tags = { ...targetTags(ctx), flow: flowName, step: `${step.name} (assets)`, name: `${step.name} (assets)` };
   const params = { headers: {}, tags, redirects: 0, jar: ctx.jar, timeout: CONFIG.timeout };
+  if (ctx.target && ctx.target.marker) {
+    for (const u of urls) {
+      const first = http.get(u, params);
+      inspectResponse(first, ctx, tags, 'GET');
+      followRedirects(first, u, 'GET', null, params, ctx, tags);
+    }
+    return;
+  }
   const found = http.batch(urls.map((u) => ['GET', u, null, params]));
-  urls.forEach((u, i) => followRedirects(found[i], u, 'GET', null, params));
+  urls.forEach((u, i) => followRedirects(found[i], u, 'GET', null, params, ctx, tags));
 }
 
 function shouldRun(step) {
@@ -543,7 +616,11 @@ function datasetRow() {
 }
 
 function newCtx(flow, jar) {
-  const ctx = { vars: Object.assign({ baseUrl: CONFIG.baseUrl }, CONFIG.variables, flow.variables), data: datasetRow(), jar };
+  const target = targetForVU();
+  const baseUrl = target ? target.baseUrl : CONFIG.baseUrl;
+  const vars = Object.assign({ baseUrl }, CONFIG.variables, flow.variables, target && target.variables);
+  if (target) vars.baseUrl = baseUrl;
+  const ctx = { target, baseUrl, vars, data: datasetRow(), jar };
   // site/flow variables may themselves contain templates
   for (const k of Object.keys(ctx.vars)) ctx.vars[k] = render(ctx.vars[k], ctx);
   return ctx;
@@ -568,7 +645,7 @@ export default function () {
 
 async function browserStep(step, ctx, page, flowName) {
   const name = step.name || step.type;
-  const tags = { flow: flowName, step: name };
+  const tags = { ...targetTags(ctx), flow: flowName, step: name };
   const timeout = step.timeoutMs || 30000;
   const sel = step.selector ? render(step.selector, ctx) : '';
   const start = Date.now();

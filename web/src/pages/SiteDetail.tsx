@@ -49,7 +49,12 @@ export default function SiteDetailPage() {
     <>
       <PageHeader
         back={<Link to="/sites">← {t('Sites')}</Link>}
-        title={site.name}
+        title={
+          <span className="inline-flex items-center gap-2">
+            {site.name}
+            {site.production && <Badge tone="warn">{t('live system')}</Badge>}
+          </span>
+        }
         subtitle={<span className="font-mono text-xs">{site.baseUrl}</span>}
         actions={
           <>

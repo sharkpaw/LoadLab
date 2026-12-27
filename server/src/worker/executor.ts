@@ -6,13 +6,16 @@ import path from 'node:path';
 import { config } from '../lib/config.js';
 import { and, eq, inArray } from 'drizzle-orm';
 import { db } from '../lib/db.js';
-import { runMetrics, runs } from '../db/schema.js';
+import { ResourceProbe, resourceStats } from './probe.js';
+import { runMetrics, runs, sites } from '../db/schema.js';
 import { createRedis, keys, redis } from '../lib/redis.js';
 import { cgroupInfo, ProcSampler } from '../lib/sysinfo.js';
 import type { RunnerConfig } from '../lib/compiler.js';
+import { effectiveSafety, errorStop, minutesOpen } from '../lib/safety.js';
 import { Aggregator, round, sliceToWire, Timeline, type AggState, type Bucket, type Slice, type StepState, type WindowStats } from './aggregator.js';
 
 export interface RunRow {
+  siteId: string;
   id: string;
   name: string;
   kind: string;
@@ -36,7 +39,18 @@ export interface ActiveRun {
 export let active: ActiveRun | null = null;
 
 /** What one worker reports about its own k6 process. Helpers send it to the lead worker. */
+interface Isolation {
+  target: string;
+  foreign: string;
+  flow: string;
+  step: string;
+  method: string;
+  vu: number;
+  iteration: number;
+}
+
 interface ShardResult {
+  isolation?: Isolation;
   shard: number;
   workerId: string;
   exitCode: number | null;
@@ -79,6 +93,7 @@ async function insertBuckets(runId: string, buckets: Bucket[]) {
       dropped: b.dropped,
       checksFail: b.checks_fail,
       genCpu: b.gen_cpu,
+      resource: b.resource,
     }));
     await db.insert(runMetrics).values(rows).onConflictDoNothing();
   }
@@ -205,8 +220,13 @@ export async function executeRun(run: RunRow, workerId: string, shard = 0): Prom
   fs.writeFileSync(cfgPath, JSON.stringify(cfg));
   execFileSync('mkfifo', [fifo]);
 
+  // Only the lead samples, using the registered endpoint and both host lists.
+  const [site] = lead ? await db.select({ id: sites.id, probeUrl: sites.probeUrl, allowedHosts: sites.allowedHosts, baseUrl: sites.baseUrl })
+    .from(sites).where(eq(sites.id, run.siteId)) : [];
+  const probe = site?.probeUrl ? new ResourceProbe({ ...site, probeUrl: site.probeUrl }, cfg.allowedHosts) : null;
   const pending: Bucket[] = [];
   const timeline = new Timeline(n, (b) => {
+    if (probe) b.resource = probe.at(b.t);
     pending.push(b);
     publish(run.id, 'metric', b);
   });
@@ -286,7 +306,7 @@ export async function executeRun(run: RunRow, workerId: string, shard = 0): Prom
     });
   });
 
-  type StopMode = 'user' | 'autostop' | 'timeout' | 'failure';
+  type StopMode = 'user' | 'autostop' | 'safety' | 'timeout' | 'failure';
   let stopReason: string | null = null;
   let stopMode: StopMode | null = null;
   let interrupted = false;
@@ -324,6 +344,14 @@ export async function executeRun(run: RunRow, workerId: string, shard = 0): Prom
   child.stdout!.setEncoding('utf8');
   child.stdout!.on('data', (d: string) => d.split('\n').filter(Boolean).forEach((l) => pushLog(l)));
 
+  let isolation: Isolation | undefined;
+  const alarm = (event: Isolation) => {
+    if (isolation) return;
+    isolation = event;
+    publish(run.id, 'isolation', event);
+    if (distributed) redis.publish(keys.control(run.id), 'kill').catch(() => {});
+  };
+
   // stderr: JSON log lines; debug traces are separated out
   let errCarry = '';
   child.stderr!.setEncoding('utf8');
@@ -336,6 +364,10 @@ export async function executeRun(run: RunRow, workerId: string, shard = 0): Prom
       try {
         const j = JSON.parse(l);
         const msg = String(j.msg ?? '');
+        if (msg.startsWith('__LLISOLATION__')) {
+          alarm(JSON.parse(msg.slice('__LLISOLATION__'.length)));
+          continue;
+        }
         if (msg.startsWith('__LLDBG__')) {
           if (debug.length < 500) {
             const entry = JSON.parse(msg.slice(9));
@@ -507,10 +539,18 @@ export async function executeRun(run: RunRow, workerId: string, shard = 0): Prom
     }
   };
 
-  const hardLimitMs = (cfg.meta.estDurationSec + 600) * 1000;
+  // runs queued before an upgrade have no limits in their config
+  const safety = cfg.meta.safety ?? effectiveSafety({});
+  // k6 itself ends the load after the planned time; this only catches a k6 that does not
+  const hardLimitMs = (cfg.meta.estDurationSec + (safety.maxDurationSec ? 60 : 600)) * 1000;
+  if (probe) {
+    agg.startMs ??= startedAt;
+    probe.sample(0);
+  }
   let tick = 0;
   const timer = setInterval(() => {
     tick++;
+    probe?.sample(Math.round((Date.now() - startedAt) / 1000));
     const s = sampler?.sample();
     const cpu = s ? round(s.cpu, 1) : null;
     agg.flush();
@@ -529,6 +569,11 @@ export async function executeRun(run: RunRow, workerId: string, shard = 0): Prom
   async function leadTick() {
     if (distributed) await drain();
     timeline.flush();
+
+    if (!stopMode) {
+      const reason = safety.hours && !minutesOpen(safety.hours) ? 'Safety limit: the allowed hours ended' : errorStop(safety, (s) => timeline.window(s));
+      if (reason) stop('stop', reason, 'safety');
+    }
 
     if (as.enabled && !stopMode) {
       const w = timeline.window(as.windowSec);
@@ -576,6 +621,7 @@ export async function executeRun(run: RunRow, workerId: string, shard = 0): Prom
   const failed = (stopMode === 'failure' && !lead) || (!stopMode && exitCode !== 0 && exitCode !== 99);
   const cores = cgroupInfo()?.cpuLimitCores ?? os.cpus().length;
   const own: ShardResult = {
+    isolation,
     shard,
     workerId,
     exitCode,
@@ -616,6 +662,7 @@ export async function executeRun(run: RunRow, workerId: string, shard = 0): Prom
     await drain();
     for (const i of helpers.keys()) if (!results.has(i)) warnings.push(`Worker ${helpers.get(i)} sent no results; its share of the load is missing from the summary`);
   }
+  await probe?.finish();
   timeline.flush(true);
   await insertBuckets(run.id, pending.splice(0)).catch((e) => pushLog(`[db] ${e.message}`));
 
@@ -653,6 +700,13 @@ export async function executeRun(run: RunRow, workerId: string, shard = 0): Prom
     warnings.push(`Blocked requests to hosts outside the allowed list: ${list}. Add a host to the site's allowed hosts if it belongs to the test.`);
   }
   for (const r of all) for (const w of r.warnings) warnings.push(distributed ? `Worker ${r.workerId}: ${w}` : w);
+  if (probe) {
+    summary.resources = { ...resourceStats(timeline.emitted), missed: probe.missed };
+    if (probe.missed) warnings.push('Some resource samples are unavailable');
+    const { cpuSamples, peakMemoryBytes, peakDiskBytes } = summary.resources;
+    const absent = [!cpuSamples && 'CPU', peakMemoryBytes === null && 'memory', peakDiskBytes === null && 'disk'].filter(Boolean);
+    if (absent.length) warnings.push(`The resource probe sent no values for: ${absent.join(', ')}`);
+  }
   summary.warnings = warnings;
   const gens = all.map((r) => r.generator).filter((g): g is NonNullable<ShardResult['generator']> => !!g);
   summary.generator = gens.length
@@ -683,7 +737,12 @@ export async function executeRun(run: RunRow, workerId: string, shard = 0): Prom
   let status: 'completed' | 'stopped' | 'failed';
   let error: string | null = null;
   const mode = stopMode as StopMode | null;
-  if (mode === 'user') status = 'stopped';
+  const incident = all.find((r) => r.isolation)?.isolation;
+  if (incident) {
+    status = 'failed';
+    summary.isolation = incident;
+    stopReason = 'Isolation check failed';
+  } else if (mode === 'user' || mode === 'safety') status = 'stopped';
   else if (mode === 'failure') {
     status = 'failed';
     error = startError ?? stopReason;
@@ -694,7 +753,7 @@ export async function executeRun(run: RunRow, workerId: string, shard = 0): Prom
       .map((r) => (distributed ? `Worker ${r.workerId}: ${r.error}` : r.error))
       .join('\n');
   } else status = 'completed';
-  const thresholdsPassed = summary.thresholds.length ? summary.thresholds.every((t: { ok: boolean }) => t.ok) : null;
+  const thresholdsPassed = incident ? false : summary.thresholds.length ? summary.thresholds.every((t: { ok: boolean }) => t.ok) : null;
 
   let allLogs = logs.join('\n');
   for (const r of all.slice(1)) allLogs += `\n\n--- worker ${r.shard + 1}/${n}: ${r.workerId} ---\n${r.logs.join('\n')}`;

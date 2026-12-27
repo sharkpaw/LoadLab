@@ -5,6 +5,8 @@ import { eq } from 'drizzle-orm';
 import { auth } from './lib/auth.js';
 import { db, pool, waitForDb } from './lib/db.js';
 import { redis } from './lib/redis.js';
+import { SYSTEM, withAccess } from './lib/access.js';
+import { createToken, listTokens, rotateToken } from './lib/services.js';
 import { twoFactor, user } from './db/schema.js';
 
 const HELP = `LoadLab admin CLI
@@ -19,8 +21,11 @@ Commands:
   disable-2fa <email>                     Turn off two-factor authentication (lost phone)
   revoke-sessions <email>                 Sign the user out everywhere
   delete-user <email>                     Delete a user and their sessions
+  keys                                    List API keys
+  create-key <name> [--scope S]           Create an API key: read (default), run, manage or admin
+  rotate-key <id>                         Replace the secret of an API key; the old one stops working
 
-Passwords must be at least 10 characters. Generated passwords are printed once.`;
+Passwords must be at least 10 characters. Generated passwords and keys are printed once.`;
 
 function flag(args: string[], name: string): string | undefined {
   const i = args.indexOf(`--${name}`);
@@ -104,6 +109,22 @@ async function main() {
       await ctx.internalAdapter.deleteUserSessions(u.id);
       await ctx.internalAdapter.deleteUser(u.id);
       console.log(`Deleted ${u.email}.`);
+      break;
+    }
+    case 'keys': {
+      const rows = await withAccess(SYSTEM, listTokens);
+      console.table(rows.map((r) => ({ id: r.id, name: r.name, scope: r.scope, sites: r.siteIds?.length ?? 'all', expires: r.expiresAt?.toISOString().slice(0, 16) ?? 'never' })));
+      break;
+    }
+    case 'create-key': {
+      const r = await withAccess(SYSTEM, () => createToken({ name: args[0], scope: flag(args, 'scope') }));
+      console.log(`Created "${r.name}" (${r.scope}).\nKey: ${r.token}`);
+      break;
+    }
+    case 'rotate-key': {
+      if (!args[0]) fail('Key id required (see "keys")');
+      const r = await withAccess(SYSTEM, () => rotateToken(args[0], {}));
+      console.log(`Replaced the secret of "${r.name}".\nKey: ${r.token}`);
       break;
     }
     default:

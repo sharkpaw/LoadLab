@@ -26,6 +26,7 @@ import SettingsPage from './pages/Settings';
 
 export interface Me {
   user: { id: string; name: string; email: string; twoFactorEnabled?: boolean | null };
+  access: { id: string; name: string; scope: string; siteIds: string[] | null };
   publicUrl: string;
   mcpAllowRun: boolean;
   mcpOAuth: boolean;

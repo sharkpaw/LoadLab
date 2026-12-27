@@ -1,3 +1,5 @@
+import { tServer } from './i18n';
+
 export class ApiError extends Error {
   constructor(public status: number, message: string, public details?: unknown) {
     super(message);
@@ -30,7 +32,7 @@ export const api = {
 export function errorText(e: unknown): string {
   if (e instanceof ApiError) {
     const d = Array.isArray(e.details) ? '\n• ' + (e.details as string[]).join('\n• ') : '';
-    return e.message + d;
+    return tServer(e.message) + d;
   }
   return e instanceof Error ? e.message : String(e);
 }

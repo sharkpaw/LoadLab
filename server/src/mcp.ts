@@ -7,7 +7,10 @@ import { z } from 'zod';
 import { config } from './lib/config.js';
 import { auth } from './lib/auth.js';
 import * as svc from './lib/services.js';
-import { PROFILE_KINDS, WORKFLOW_DSL_DOC } from './lib/schemas.js';
+import { isAllowed, withAccess, type Access } from './lib/access.js';
+import { MCP_TOOLS } from './lib/endpoints.js';
+import { GateSchema } from './lib/gate.js';
+import { PROFILE_KINDS, SiteInputSchema, StartInputSchema, WORKFLOW_DSL_DOC } from './lib/schemas.js';
 
 const PROFILE_DOC = `
 ## Test profiles (profile.kind)
@@ -29,10 +32,10 @@ function text(data: unknown) {
   return { content: [{ type: 'text' as const, text: typeof data === 'string' ? data : JSON.stringify(data, null, 2) }] };
 }
 
-function wrap<A>(fn: (args: A) => Promise<unknown>) {
+function run<A>(access: Access, fn: (args: A) => Promise<unknown>) {
   return async (args: A) => {
     try {
-      return text(await fn(args));
+      return text(await withAccess(access, () => fn(args)));
     } catch (e) {
       const err = e as svc.HttpError;
       const details = err.details ? `\n${JSON.stringify(err.details, null, 2)}` : '';
@@ -85,6 +88,7 @@ function trimRun(r: any) {
     site: r.siteName,
     kind: r.kind,
     status: r.status,
+    externalRef: r.externalRef,
     stopReason: r.stopReason,
     error: r.error,
     createdAt: r.createdAt,
@@ -94,6 +98,8 @@ function trimRun(r: any) {
     capacity: r.capacity,
     summary: r.summary
       ? {
+          resources: s.resources,
+          isolation: s.isolation,
           durationSec: s.durationSec,
           requests: s.requests,
           errorRate: s.errorRate,
@@ -118,8 +124,8 @@ function trimRun(r: any) {
   };
 }
 
-export function buildMcpServer(): McpServer {
-  const server = new McpServer(
+export function buildMcpServer(access: Access): McpServer {
+  const mcp = new McpServer(
     { name: 'loadlab', version: '1.0.0' },
     {
       instructions:
@@ -130,6 +136,16 @@ export function buildMcpServer(): McpServer {
     },
   );
 
+  const wrap = <A>(fn: (args: A) => Promise<unknown>) => run(access, fn);
+  // Tools the key may not call are left out; one without a rule stops the server from being built
+  const server = {
+    registerTool: ((name: string, ...rest: [any, any]) => {
+      const rule = MCP_TOOLS[name];
+      if (!rule) throw new Error(`MCP tool ${name} has no access rule`);
+      if (isAllowed(access, rule)) mcp.registerTool(name, ...rest);
+    }) as McpServer['registerTool'],
+  };
+
   server.registerTool('get_guide', { title: 'DSL and profile guide', description: 'Explains the workflow DSL and test profiles. Call this first.', inputSchema: {} }, wrap(async () => `${WORKFLOW_DSL_DOC}\n\n${PROFILE_DOC}`));
 
   // --- sites ---
@@ -137,7 +153,7 @@ export function buildMcpServer(): McpServer {
 
   server.registerTool(
     'get_site',
-    { title: 'Site details', description: 'Site details: baseUrl, allowed hosts, variables, datasets.', inputSchema: { siteId: z.string() }, annotations: { readOnlyHint: true } },
+    { title: 'Site details', description: 'Site details: baseUrl, allowed hosts, variables, datasets and the safety limits every test must keep to (limits).', inputSchema: { siteId: z.string() }, annotations: { readOnlyHint: true } },
     wrap(async ({ siteId }) => svc.getSite(siteId)),
   );
 
@@ -149,6 +165,10 @@ export function buildMcpServer(): McpServer {
       inputSchema: {
         name: z.string(),
         baseUrl: z.string().describe('https://example.com'),
+        targets: SiteInputSchema.shape.targets,
+        production: SiteInputSchema.shape.production.describe('true for a live system: tests are read-only, slow and short unless the user changes the limits'),
+        safety: SiteInputSchema.shape.safety,
+        probeUrl: SiteInputSchema.shape.probeUrl,
         description: z.string().optional(),
         allowedHosts: z.array(z.string()).optional().describe('additional allowed hosts, e.g. api.example.com or *.example.com'),
         headers: z.record(z.string(), z.string()).optional(),
@@ -282,12 +302,12 @@ export function buildMcpServer(): McpServer {
 
   server.registerTool(
     'start_test_plan',
-    { title: 'Start test', description: 'Starts a test plan (if MCP_ALLOW_RUN=true on the server). Otherwise returns the panel link.', inputSchema: { id: z.string() } },
-    wrap(async ({ id }) => {
+    { title: 'Start test', description: 'Starts a test plan (if MCP_ALLOW_RUN=true on the server). Otherwise returns the panel link.', inputSchema: { id: z.string(), externalRef: StartInputSchema.shape.externalRef, idempotencyKey: z.string().optional().describe('repeat a start with the same key to get the first run instead of a second one') } },
+    wrap(async ({ id, externalRef, idempotencyKey }) => {
       if (!config.mcpAllowRun) {
         return { started: false, message: 'Starting tests via MCP is disabled. Please start it from the panel.', panelUrl: panel(`/plans/${id}`) };
       }
-      return { started: true, run: await svc.startPlan(id, 'mcp') };
+      return { started: true, run: await svc.startPlan(id, 'mcp', { externalRef, idempotencyKey }) };
     }),
   );
 
@@ -310,11 +330,18 @@ export function buildMcpServer(): McpServer {
     wrap(async ({ id, step }) => {
       const m = await svc.runMetricsList(id);
       const k = step ?? Math.max(1, Math.ceil(m.length / 120));
-      return m.filter((_, i) => i % k === 0).map((r: any) => ({ t: r.t, vus: r.vus, rps: r.rps, p95: r.p95, p99: r.p99, errRate: r.err_rate }));
+      return m.filter((_, i) => i % k === 0).map((r: any) => ({ t: r.t, vus: r.vus, rps: r.rps, p95: r.p95, p99: r.p99, errRate: r.err_rate, resource: r.resource }));
     }),
   );
 
   server.registerTool('stop_run', { title: 'Stop test', description: 'Stops a running or queued test.', inputSchema: { id: z.string() } }, wrap(async ({ id }) => svc.stopRun(id)));
+
+  server.registerTool(
+    'regression_gate',
+    { title: 'Regression gate', description: 'Check a completed run against a same-site baseline. Error increase is in percentage points, other limits in percent.',
+      inputSchema: GateSchema.extend({ id: z.uuid() }), annotations: { readOnlyHint: true } },
+    wrap(async ({ id, ...limits }) => svc.regressionGate(id, limits)),
+  );
 
   server.registerTool(
     'compare_runs',
@@ -336,7 +363,7 @@ export function buildMcpServer(): McpServer {
 
   server.registerTool('get_system_status', { title: 'System status', description: 'LoadLab\'s own resource usage: worker CPU/RAM, Postgres/Redis size, disk.', inputSchema: {}, annotations: { readOnlyHint: true } }, wrap(async () => svc.systemStatus()));
 
-  return server;
+  return mcp;
 }
 
 /**
@@ -369,8 +396,11 @@ export function registerMcp(app: FastifyInstance) {
     const queryToken = String((req.query as Record<string, unknown>)?.token ?? '');
     // API keys (ll_… or MCP_TOKEN) and OAuth access tokens are both accepted; the user picks one per client
     const apiKey = queryToken || (bearer.startsWith('ll_') || (config.mcpToken && bearer === config.mcpToken) ? bearer : '');
+    // OAuth clients act for a signed-in dashboard user; nothing here needs more than "manage"
+    let access: Access | null = { id: 'oauth', name: 'OAuth', scope: 'manage', siteIds: null };
     if (apiKey) {
-      if (!(await svc.verifyToken(apiKey))) return reply.code(401).send(unauthorized('Invalid API key'));
+      access = await svc.verifyToken(apiKey);
+      if (!access) return reply.code(401).send(unauthorized('Invalid API key'));
     } else if (oauthGuard) {
       const res = await oauthGuard(new Request(config.mcpResource, { method: req.method, headers: fromNodeHeaders(req.headers) }));
       if (res.status !== 204) return forward(reply, res);
@@ -380,7 +410,7 @@ export function registerMcp(app: FastifyInstance) {
     if (req.method !== 'POST') {
       return reply.code(405).header('Allow', 'POST').send({ jsonrpc: '2.0', error: { code: -32000, message: 'Stateless MCP server: POST only' }, id: null });
     }
-    const server = buildMcpServer();
+    const server = buildMcpServer(access);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     reply.raw.on('close', () => {
       transport.close().catch(() => {});

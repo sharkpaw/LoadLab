@@ -38,6 +38,8 @@ k6 is a great engine, but a script per test and a terminal full of numbers don't
 
 ## Features
 
+See [Tenant load tests](docs/tenant-testing.md) for weighted targets, isolation checks, resource probes, capacity projections and CI regression gates.
+
 ### Workflows
 - **Visual flow editor** with step types: `page` (HTML plus its CSS/JS/images), `request` (any API call with JSON/form/raw body), `think` (user pause), `set` (variables), `group` (probability + repeat) and `include` (shared module, e.g. *Sign in*).
 - **Checks** (status, body contains, JSON path, max duration, header) and **extraction** from JSON, HTML (CSS selectors), regex, headers or cookies. Each can pick the first, a random or every match.
@@ -66,6 +68,8 @@ Plans also get pass/fail thresholds (p95, p99, error rate, check rate), auto-sto
 - Live charts over Server-Sent Events, a per-step latency table and status codes, plus a breakdown of where users dropped out.
 - **Stop** (graceful) and **Force stop**, queue cancellation and re-run.
 - Compare any two runs, or a run against the site's baseline.
+- **REST API:** everything the dashboard does, described in [OpenAPI](docs/openapi.json), with your own reference on each run and safe repeats (`Idempotency-Key`).
+- **Webhooks:** signed messages to another system when a test starts, ends, fails, leaks data or gets slower than the baseline.
 
 ## Screenshots
 
@@ -116,6 +120,8 @@ Open <http://localhost:8080> and sign in as `admin@example.com` (or your `ADMIN_
 2. Assign a domain to the **loadlab** service: `https://loadlab.example.com:8080`. The `:8080` is the internal port the proxy routes to.
 3. Set `ADMIN_EMAIL`. Coolify generates `SERVICE_PASSWORD_POSTGRES`, `SERVICE_HEX_64_AUTH` and `SERVICE_PASSWORD_ADMIN`; your first password is `SERVICE_PASSWORD_ADMIN`.
 4. Deploy, sign in, then change your password and enable 2FA under **Settings**.
+
+For servers managed by another panel or script, `docker-compose.managed.yml` installs LoadLab without a terminal: [Run LoadLab from another system](docs/managed-install.md).
 
 Prebuilt multi-arch images are published to `ghcr.io/sharkpaw/loadlab` for every release.
 
@@ -171,7 +177,9 @@ Example prompts:
 - **Forgot password:** reset links are valid for 30 minutes and work only once, and resetting signs out every session and sends a "password changed" notice. The form never reveals whether an e-mail exists. Without SMTP, the link is printed to the API log for an administrator.
 - **Hardening:** public sign-up is disabled, and sign-in, 2FA and password-reset attempts are rate-limited in Redis. State-changing requests get an origin check, and deleting a user revokes their cached sessions too. CSP, HSTS (on HTTPS) and `X-Frame-Options` are set.
 - **Target safety:** tests can only reach the site's base URL host and its `allowedHosts`. This is enforced both when a plan is compiled and inside k6 at runtime. VUs, rate and duration are capped by `MAX_VUS`, `MAX_RATE` and `MAX_DURATION_SEC`.
+- **Live systems:** mark a site as live and its tests are slow, short and read-only by default, stop by themselves when requests fail, and can be limited to quiet hours. See [Test live systems safely](docs/managed-install.md#test-live-systems-safely).
 - **MCP access:** OAuth 2.1 with PKCE, explicit consent and tokens bound to the `/mcp` resource, or revocable API keys stored only as SHA-256 hashes.
+- **API keys** have a scope (`read`, `run`, `manage`, `admin`) and can be limited to sites and expire. See [Run LoadLab from another system](docs/managed-install.md).
 
 ### Admin CLI (server terminal)
 
@@ -206,10 +214,13 @@ All variables are validated at startup with [t3-env](https://github.com/t3-oss/t
 | `BROWSER_WORKER_REPLICAS` | `0` | Workers with Chromium for browser workflows (`worker-browser` service; the image is about 1 GB larger, each browser VU needs about half a CPU core and 200 MB) |
 | `MAX_BROWSER_VUS` | `5` | Most browser VUs a test may use |
 | `MAX_VUS` / `MAX_RATE` / `MAX_DURATION_SEC` | 5000 / 20000 / 14400 | Safety caps |
+| `WEBHOOK_PRIVATE_HOSTS` | — | Hosts that [webhooks](docs/managed-install.md#webhooks) may reach although they are private or use HTTP, comma-separated |
 | `MCP_ALLOW_RUN` | `false` | Allow MCP clients to start tests |
 | `MCP_ALLOW_DEBUG` | `true` | Allow MCP clients to start 1-iteration debug runs |
 | `MCP_OAUTH` | `true` | OAuth 2.1 sign-in for MCP clients (needs an HTTPS `PUBLIC_URL` or localhost) |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_SECURE` / `SMTP_USER` / `SMTP_PASS` / `SMTP_FROM` | — / 587 / false | Optional SMTP for password-reset mail. Without it, reset links go to the API log (`docker compose logs loadlab \| grep "reset link"`) |
+| `*_FILE` | — | Reads a secret from a file: `BETTER_AUTH_SECRET_FILE`, `ADMIN_PASSWORD_FILE`, `DATABASE_URL_FILE`, `DATABASE_PASSWORD_FILE`, `REDIS_URL_FILE`, `MCP_TOKEN_FILE`, `SMTP_PASS_FILE` |
+| `BOOTSTRAP_API_KEY_FILE` / `BOOTSTRAP_API_KEY_SCOPE` | — / `admin` | First API key for [installs without a terminal](docs/managed-install.md) |
 | `TZ` | `UTC` | Time zone (cron schedules) |
 
 ## Development
@@ -239,7 +250,8 @@ Project layout and conventions: [AGENTS.md](AGENTS.md).
 | ✅ | Coolify-ready compose, multi-arch images, CI with end-to-end tests |
 | ✅ | Distributed runs (one test across several workers) |
 | ⬜ | Browser-level steps (k6 browser) for front-end metrics |
-| ⬜ | Notifications (Slack / e-mail / webhooks) on threshold failures |
+| ✅ | Signed webhooks for run results, leaks and regressions |
+| ⬜ | Notifications by Slack or e-mail |
 | ⬜ | More languages (contributions welcome) |
 
 ## Contributing

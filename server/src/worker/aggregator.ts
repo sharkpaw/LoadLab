@@ -100,6 +100,7 @@ function exactQuantile(sorted: number[], q: number): number | null {
 }
 
 export interface Bucket {
+  resource?: import('./probe.js').Reading;
   t: number;
   ts: string;
   vus: number;
@@ -146,6 +147,7 @@ export function sliceToWire(s: Slice): Slice {
 }
 
 export interface StepState {
+  dimension?: 'target' | 'tag';
   flow: string;
   step: string;
   h: HistoJSON;
@@ -188,6 +190,7 @@ interface RawBucket {
 }
 
 interface StepAgg {
+  dimension?: 'target' | 'tag';
   flow: string;
   step: string;
   histo: Histo;
@@ -295,6 +298,13 @@ export class Aggregator {
     const v = p.data.value;
     const tags = p.data.tags ?? {};
     const b = this.bucket(sec);
+    if (tags.ll_target && (metric === 'http_req_duration' || metric === 'http_req_failed')) {
+      for (const dim of ['target', 'tag'] as const) {
+        const row = this.step('', tags['ll_' + dim], dim);
+        if (metric === 'http_req_duration') row.histo.add(v);
+        else row.fails += v;
+      }
+    }
 
     switch (metric) {
       case 'http_req_duration': {
@@ -312,8 +322,7 @@ export class Aggregator {
         if (v) {
           b.fails++;
           this.totalFails++;
-          const s = this.steps.get(`${tags.flow ?? '-'}\u001f${tags.step ?? tags.name ?? '-'}`);
-          if (s) s.fails++;
+          this.step(tags.flow ?? '-', tags.step ?? tags.name ?? '-').fails++;
         }
         break;
       case 'iterations':
@@ -375,11 +384,11 @@ export class Aggregator {
     }
   }
 
-  private step(flow: string, step: string): StepAgg {
-    const key = `${flow}\u001f${step}`;
+  private step(flow: string, step: string, dimension?: StepState['dimension']): StepAgg {
+    const key = (dimension ?? '') + ':' + `${flow}\u001f${step}`;
     let s = this.steps.get(key);
     if (!s) {
-      s = { flow, step, histo: new Histo(), fails: 0 };
+      s = { dimension, flow, step, histo: new Histo(), fails: 0 };
       this.steps.set(key, s);
     }
     return s;
@@ -410,7 +419,7 @@ export class Aggregator {
   }
 
   stepsState(): StepState[] {
-    return [...this.steps.values()].map((s) => ({ flow: s.flow, step: s.step, h: s.histo.toJSON(), fails: s.fails }));
+    return [...this.steps.values()].map((s) => ({ dimension: s.dimension, flow: s.flow, step: s.step, h: s.histo.toJSON(), fails: s.fails }));
   }
 
   exportState(): AggState {
@@ -435,12 +444,13 @@ export class Aggregator {
 
   private mergeSteps(into: Map<string, StepAgg>, steps: StepState[]) {
     for (const s of steps) {
-      const key = `${s.flow}\u001f${s.step}`;
+      const dimension = s.dimension;
+      const key = (dimension ?? '') + ':' + `${s.flow}\u001f${s.step}`;
       const cur = into.get(key);
       if (cur) {
         cur.histo.merge(Histo.from(s.h));
         cur.fails += s.fails;
-      } else into.set(key, { flow: s.flow, step: s.step, histo: Histo.from(s.h), fails: s.fails });
+      } else into.set(key, { dimension: s.dimension, flow: s.flow, step: s.step, histo: Histo.from(s.h), fails: s.fails });
     }
   }
 
@@ -478,7 +488,7 @@ export class Aggregator {
       for (const o of others) this.mergeSteps(steps, o);
     }
     return [...steps.values()]
-      .map((s) => ({ flow: s.flow, step: s.step, fails: s.fails, errRate: s.histo.n ? round(s.fails / s.histo.n, 4) : 0, ...s.histo.stats() }))
+      .map((s) => ({ dimension: s.dimension, flow: s.flow, step: s.step, fails: s.fails, errRate: s.histo.n ? round(s.fails / s.histo.n, 4) : 0, ...s.histo.stats() }))
       .sort((a, b) => a.flow.localeCompare(b.flow));
   }
 

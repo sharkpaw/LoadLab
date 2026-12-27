@@ -8,6 +8,8 @@ import { t, tServer } from '../lib/i18n';
 import { Alert, Badge, Button, Card, Loading, PageHeader, PassBadge, Stat, StatusBadge, cx, useToast } from '../components/ui';
 import { useConfirmStart } from '../components/StartConfirm';
 import { ChartGroup, SERIES, TimeChart } from '../components/charts';
+import { RegressionGate } from '../components/RegressionGate';
+import { TenantCapacity } from '../components/TenantCapacity';
 import { DebugTrace, type DebugEntry } from '../components/DebugTrace';
 
 interface Point {
@@ -25,6 +27,7 @@ interface Point {
   bytes_in: number;
   dropped: number;
   gen_cpu: number | null;
+  resource?: { cpuCores?: number; memoryBytes?: number; diskBytes?: number; pgConnections?: number };
 }
 
 export default function RunDetailPage() {
@@ -37,6 +40,7 @@ export default function RunDetailPage() {
   const [steps, setSteps] = useState<any[]>([]);
   const [logs, setLogs] = useState<string[]>([]);
   const [debug, setDebug] = useState<DebugEntry[]>([]);
+  const [incident, setIncident] = useState<any>(null);
   const [breach, setBreach] = useState<any>(null);
   const [workers, setWorkers] = useState<{ total: number; claimed: number; ready: number } | null>(null);
   const seen = useRef(new Set<number>());
@@ -63,6 +67,8 @@ export default function RunDetailPage() {
     setLogs([]);
     setDebug([]);
     setBreach(null);
+    setIncident(null);
+    setSteps([]);
     let es: EventSource | null = null;
     let cancelled = false;
     (async () => {
@@ -82,6 +88,7 @@ export default function RunDetailPage() {
           else if (ev.type === 'steps') setSteps(ev.data);
           else if (ev.type === 'log') setLogs((l) => [...l.slice(-100), ev.data]);
           else if (ev.type === 'debug') setDebug((d) => [...d, ev.data]);
+          else if (ev.type === 'isolation') setIncident(ev.data);
           else if (ev.type === 'breach') setBreach(ev.data);
           else if (ev.type === 'status') {
             setRun((x: any) => ({ ...x, status: ev.data.status, stopReason: ev.data.stopReason ?? x.stopReason }));
@@ -115,7 +122,7 @@ export default function RunDetailPage() {
 
   const live = run && ACTIVE_STATUSES.includes(run.status);
   const last = points.at(-1);
-  const chartData = useMemo(() => points.map((p) => ({ ...p, err: p.err_rate * 100 })), [points]);
+  const chartData = useMemo(() => points.map((p) => ({ ...p, ...p.resource, err: p.err_rate * 100 })), [points]);
   const totals = useMemo(() => {
     const reqs = points.reduce((a, p) => a + p.rps, 0);
     const fails = points.reduce((a, p) => a + p.rps * p.err_rate, 0);
@@ -125,6 +132,7 @@ export default function RunDetailPage() {
   if (!run) return <Loading />;
 
   const s = run.summary;
+  const leak = s?.isolation ?? incident;
   const meta = run.meta ?? {};
   const plan = run.plan ?? {};
   const elapsed = run.startedAt ? ((run.finishedAt ? Date.parse(run.finishedAt) : Date.now()) - Date.parse(run.startedAt)) / 1000 : 0;
@@ -171,7 +179,7 @@ export default function RunDetailPage() {
             )}
           </span>
         }
-        subtitle={`${profileLabel(run.kind)} · ${sourceLabel(run.trigger)} · ${fmtDate(run.createdAt)}${run.shards > 1 ? ` · ${t('{n} workers', { n: run.shards })}` : run.workerId ? ` · ${run.workerId}` : ''}`}
+        subtitle={`${profileLabel(run.kind)} · ${sourceLabel(run.trigger)} · ${fmtDate(run.createdAt)}${run.shards > 1 ? ` · ${t('{n} workers', { n: run.shards })}` : run.workerId ? ` · ${run.workerId}` : ''}${run.externalRef ? ` · ${t('Reference: {ref}', { ref: run.externalRef })}` : ''}`}
         actions={
           live ? (
             <>
@@ -223,6 +231,13 @@ export default function RunDetailPage() {
         }
       />
 
+      {leak && (
+        <section role="alert" className="mb-4 rounded-lg border-2 border-bad bg-bad/10 p-5 text-bad">
+          <h2 className="flex items-center gap-2 text-xl font-semibold"><OctagonX />{t('Isolation check failed')}</h2>
+          <p className="my-2 break-words">{t('Target {target} returned a marker belonging to {foreign}.', leak)}</p>
+          <div className="break-words font-mono text-sm">{leak.method} · {leak.flow} → {leak.step} · VU {leak.vu} · {t('Iteration')} {leak.iteration + 1}</div>
+        </section>
+      )}
       {live && (
         <div className="mb-4">
           <div className="mb-1 flex justify-between text-xs text-ink-3">
@@ -263,6 +278,13 @@ export default function RunDetailPage() {
       ))}
 
       {(cap || run.kind === 'breakpoint') && <CapacityCard cap={cap} live={live} breach={breach} />}
+
+      {run.status === 'completed' && !run.isBaseline && run.kind !== 'debug' && <RegressionGate key={'gate-' + run.id} id={run.id} />}
+
+      {run.status === 'completed' && s?.resources && ['constant_rate', 'constant_vus', 'breakpoint'].includes(run.kind) && (
+        <TenantCapacity key={run.id} measured={s.resources} breakpoint={run.kind === 'breakpoint'}
+          rps={run.kind === 'breakpoint' ? cap?.maxHealthy?.rps : s.rpsAvg} />
+      )}
 
       {run.kind === 'debug' ? (
         <Card title={t('Step-by-step trace')}>
@@ -320,6 +342,16 @@ export default function RunDetailPage() {
                 <Card title={t('Error rate (%)')}>
                   <TimeChart data={chartData} area format={(v) => `${v.toFixed(2)}%`} series={[{ key: 'err', label: t('errors %'), color: SERIES.bad }]} />
                 </Card>
+                {[
+                  { key: 'cpuCores', label: t('Target CPU (cores)'), color: SERIES.s2, format: (v: number) => fmtNum(v, 3) },
+                  { key: 'memoryBytes', label: t('Target memory'), color: SERIES.s3, format: fmtBytes },
+                  { key: 'diskBytes', label: t('Disk used'), color: SERIES.s5, format: fmtBytes },
+                  { key: 'pgConnections', label: t('PostgreSQL connections'), color: SERIES.s7, format: (v: number) => fmtNum(v) },
+                ].map(({ key, label, color, format }) => chartData.some((p) => p[key as keyof NonNullable<Point['resource']>] != null) && (
+                  <Card title={label} key={key}>
+                    <TimeChart data={chartData} height={160} format={format} series={[{ key, label, color }]} />
+                  </Card>
+                ))}
                 {points.some((p) => p.gen_cpu != null) && (
                   <Card title={t('Load generator (k6) CPU %')} className="lg:col-span-2">
                     <TimeChart data={chartData} height={140} format={(v) => `${Math.round(v)}%`} series={[{ key: 'gen_cpu', label: 'k6 CPU', color: SERIES.s4 }]} />
@@ -330,7 +362,11 @@ export default function RunDetailPage() {
             </ChartGroup>
           )}
 
-          <StepsTable steps={steps} />
+          <div className="space-y-4">
+            <StepsTable steps={steps.filter((s) => s.dimension === 'target')} dimension={t('Targets')} />
+            <StepsTable steps={steps.filter((s) => s.dimension === 'tag')} dimension={t('Target tags')} />
+            <StepsTable steps={steps.filter((s) => !s.dimension)} />
+          </div>
 
           {s && (
             <div className="mt-4 grid gap-4 lg:grid-cols-2">
@@ -470,16 +506,32 @@ function CapacityCard({ cap, live, breach }: { cap: any; live: boolean; breach: 
   );
 }
 
-function StepsTable({ steps }: { steps: any[] }) {
+function StepsTable({ steps, dimension }: { steps: any[]; dimension?: string }) {
   if (!steps.length) return null;
   const maxP95 = Math.max(...steps.map((s) => s.p95 ?? 0), 1);
   return (
-    <Card title={t('Performance per step')} pad={false}>
-      <div className="overflow-x-auto">
+    <Card title={dimension ?? t('Performance per step')} pad={false}>
+      {dimension && (
+        <div className="divide-y divide-line md:hidden">
+          {steps.map((s) => (
+            <div key={s.step} className="p-4">
+              <div className="flex justify-between gap-2 text-sm">
+                <strong className="break-all">{s.step === '\u001f' ? t('Others') : s.step}</strong>
+                <span className="shrink-0 text-ink-2">{fmtNum(s.count)} {t('requests')}</span>
+              </div>
+              <div className="mt-2 grid grid-cols-4 gap-1 text-xs text-ink-3">
+                {['p50', 'p95', 'p99'].map((k) => <div key={k}>{k}<div className="tabular mt-1 text-ink">{fmtMs(s[k])}</div></div>)}
+                <div>{t('Errors')}<div className={cx('tabular mt-1', s.fails ? 'text-bad' : 'text-ink')}>{fmtPct(s.errRate)}</div></div>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      <div className={cx('overflow-x-auto', dimension && 'hidden md:block')}>
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b border-line text-left text-xs text-ink-3">
-              <th className="px-4 py-2 font-medium">{t('Flow / step')}</th>
+              <th className="px-4 py-2 font-medium">{dimension ?? t('Flow / step')}</th>
               <th className="px-4 py-2 text-right font-medium">{t('Requests')}</th>
               <th className="px-4 py-2 text-right font-medium">{t('Errors')}</th>
               <th className="px-4 py-2 text-right font-medium">p50</th>
@@ -492,7 +544,7 @@ function StepsTable({ steps }: { steps: any[] }) {
             {steps.map((s) => (
               <tr key={s.flow + s.step} className="border-b border-line/60">
                 <td className="px-4 py-2">
-                  <div className="font-medium">{s.step}</div>
+                  <div className="font-medium">{dimension && s.step === '\u001f' ? t('Others') : s.step}</div>
                   <div className="text-xs text-ink-3">{s.flow}</div>
                 </td>
                 <td className="tabular px-4 py-2 text-right text-ink-2">{fmtNum(s.count)}</td>

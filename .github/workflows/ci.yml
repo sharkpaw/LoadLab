@@ -47,7 +47,7 @@ jobs:
         working-directory: server
         run: bun run typecheck
 
-      - name: Unit and queue tests
+      - name: Unit, migration and queue tests
         working-directory: server
         env:
           TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
@@ -64,8 +64,12 @@ jobs:
             exit 1
           fi
 
+      - name: OpenAPI document is current
+        working-directory: server
+        run: bun run openapi:check
+
       - name: k6 runner syntax
-        run: node --check server/k6/runner.js
+        run: node --check server/k6/runner.js && node --check server/k6/safety.js
 
       - name: Translations are complete
         working-directory: web
@@ -80,13 +84,17 @@ jobs:
           SERVICE_PASSWORD_POSTGRES: x
           SERVICE_HEX_64_AUTH: x
           SERVICE_PASSWORD_ADMIN: x
-        run: docker compose -f docker-compose.yml config --quiet
+          LOADLAB_IMAGE: x
+          PUBLIC_URL: http://localhost
+        run: |
+          docker compose -f docker-compose.yml config --quiet
+          docker compose -f docker-compose.managed.yml config --quiet
 
   e2e:
     name: End-to-end (Docker + k6)
     needs: checks
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     env:
       COMPOSE_FILE: docker-compose.yml:docker-compose.ci.yml
       SERVICE_PASSWORD_POSTGRES: ci-postgres-password
@@ -94,6 +102,7 @@ jobs:
       SERVICE_PASSWORD_ADMIN: ci-admin-password
       ADMIN_EMAIL: admin@example.com
       PUBLIC_URL: http://localhost:8080
+      WEBHOOK_PRIVATE_HOSTS: target-api
       # two workers, so the smoke test can split a run across them
       WORKER_REPLICAS: 2
       # and one with Chromium, for the browser workflow step
@@ -124,6 +133,47 @@ jobs:
           BASE_URL: http://localhost:8080
           ADMIN_PASSWORD: ${{ env.SERVICE_PASSWORD_ADMIN }}
         run: bun test/e2e/oauth.ts
+
+      - name: API key scopes and site limits
+        working-directory: server
+        env:
+          BASE_URL: http://localhost:8080
+          TARGET_URL: http://target-api:8080
+          ADMIN_PASSWORD: ${{ env.SERVICE_PASSWORD_ADMIN }}
+        run: bun test/e2e/keys.ts
+
+      - name: Safety limits
+        working-directory: server
+        env:
+          BASE_URL: http://localhost:8080
+          TARGET_URL: http://target-api:8080
+          ADMIN_PASSWORD: ${{ env.SERVICE_PASSWORD_ADMIN }}
+        run: bun test/e2e/safety.ts
+
+      - name: REST API and idempotency
+        working-directory: server
+        env:
+          BASE_URL: http://localhost:8080
+          TARGET_URL: http://target-api:8080
+          ADMIN_PASSWORD: ${{ env.SERVICE_PASSWORD_ADMIN }}
+        run: bun test/e2e/api.ts
+
+      - name: Webhooks
+        working-directory: server
+        env:
+          BASE_URL: http://localhost:8080
+          TARGET_URL: http://target-api:8080
+          ADMIN_PASSWORD: ${{ env.SERVICE_PASSWORD_ADMIN }}
+        run: bun test/e2e/webhooks.ts
+
+      - name: Unattended install
+        env:
+          # the job's compose settings belong to the other stack
+          COMPOSE_FILE: ""
+          LOADLAB_IMAGE: loadlab:ci
+        run: |
+          docker build -t loadlab:ci .
+          bun server/test/e2e/install.ts
 
       - name: Service logs
         if: failure()

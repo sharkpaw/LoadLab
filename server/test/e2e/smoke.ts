@@ -1,49 +1,6 @@
 // End-to-end smoke test against a running stack (see docker-compose.ci.yml).
 //   BASE_URL=http://localhost:8080 TARGET_URL=http://target ADMIN_EMAIL=… ADMIN_PASSWORD=… bun test/e2e/smoke.ts
-const BASE = (process.env.BASE_URL ?? 'http://localhost:8080').replace(/\/$/, '');
-const TARGET = process.env.TARGET_URL ?? 'http://target';
-const EMAIL = process.env.ADMIN_EMAIL ?? 'admin@example.com';
-const PASSWORD = process.env.ADMIN_PASSWORD ?? '';
-
-let cookie = '';
-
-async function call<T = any>(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; data: T }> {
-  const res = await fetch(BASE + path, {
-    method,
-    headers: { 'content-type': 'application/json', origin: BASE, ...(cookie ? { cookie } : {}), ...headers },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  const set = res.headers.getSetCookie();
-  if (set.length) cookie = set.map((c) => c.split(';')[0]).join('; ');
-  const text = await res.text();
-  let data: any = text;
-  try {
-    data = text ? JSON.parse(text) : null;
-  } catch {
-    /* not JSON */
-  }
-  return { status: res.status, data };
-}
-
-async function ok<T = any>(method: string, path: string, body?: unknown): Promise<T> {
-  const r = await call<T>(method, path, body);
-  if (r.status >= 400) throw new Error(`${method} ${path} → ${r.status} ${JSON.stringify(r.data)}`);
-  return r.data;
-}
-
-function assert(cond: unknown, msg: string): asserts cond {
-  if (!cond) throw new Error(`assertion failed: ${msg}`);
-}
-
-async function waitRun(id: string, until: string[], timeoutSec = 180) {
-  const end = Date.now() + timeoutSec * 1000;
-  while (Date.now() < end) {
-    const r = await ok(`GET`, `/api/runs/${id}`);
-    if (until.includes(r.status)) return r;
-    await new Promise((res) => setTimeout(res, 1000));
-  }
-  throw new Error(`run ${id} did not reach ${until.join('/')} in ${timeoutSec}s`);
-}
+import { browserWorkers, BASE, TARGET, EMAIL, PASSWORD, ok, call, assert, waitRun } from './client';
 
 const steps: [string, () => Promise<void>][] = [];
 const step = (name: string, fn: () => Promise<void>) => steps.push([name, fn]);
@@ -169,7 +126,7 @@ step('a run split across two workers merges their results', async () => {
 });
 
 // needs the Chromium worker (docker-compose.yml: worker-browser), so only when one is configured
-if (Number(process.env.BROWSER_WORKER_REPLICAS ?? 0) > 0) {
+if (browserWorkers > 0) {
   step('a browser workflow runs in Chromium', async () => {
     const wf = await ok('POST', '/api/workflows', {
       name: 'CI browser',

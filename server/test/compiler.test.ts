@@ -166,3 +166,23 @@ describe('browser workflows', () => {
     expect(err.errors.join('\n')).toContain('evil.com is not among');
   });
 });
+
+test('target and tag cardinality is bounded before k6 and foreign hosts fail compilation', async () => {
+  const targets = Array.from({ length: 500 }, (_, i) => ({ name: String(i), tag: String(i), baseUrl: site.baseUrl, weight: 1, variables: {} }));
+  const plan = { flows: [{ workflowId: ID.main, weight: 1 }], profile: { kind: 'constant_rate', duration: 20, rate: 2 } };
+  const { runner } = await compileRun({ ...site, targets }, plan, load);
+  expect(new Set(runner.targets.map((t) => t.targetKey)).size).toBe(26);
+  expect(new Set(runner.targets.map((t) => t.tagKey)).size).toBe(26);
+  targets[499].baseUrl = 'https://other.example.org';
+  await expect(compileRun({ ...site, targets }, plan, load)).rejects.toBeInstanceOf(CompileError);
+});
+
+test('isolation rejects partial, overlapping and browser checks', async () => {
+  const plan = { flows: [{ workflowId: ID.main, weight: 1 }], profile: { kind: 'constant_vus', duration: 10, vus: 1 } };
+  const a = { name: 'A', marker: 'canary-A', baseUrl: site.baseUrl, weight: 1, tag: 'S', variables: {} };
+  for (const marker of [undefined, 'canary-A', 'canary']) {
+    await expect(compileRun({ ...site, targets: [a, { ...a, name: 'B', marker }] }, plan, load)).rejects.toBeInstanceOf(CompileError);
+  }
+  plan.flows[0].workflowId = ID.ui;
+  await expect(compileRun({ ...site, targets: [a, { ...a, name: 'B', marker: 'canary-B' }] }, plan, load)).rejects.toBeInstanceOf(CompileError);
+});

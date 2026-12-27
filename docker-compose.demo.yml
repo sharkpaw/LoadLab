@@ -1,0 +1,10 @@
+# Local demo overlay. Only the dashboard is published.
+services:
+  loadlab:
+    ports: ["127.0.0.1:8090:8080"]
+  target:
+    image: oven/bun:1.4.3-alpine
+    user: bun
+    command: ["bun", "/demo.ts"]
+    volumes: ["./server/test/e2e/target.ts:/demo.ts:ro"]
+    restart: unless-stopped

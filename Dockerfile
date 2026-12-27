@@ -38,7 +38,8 @@ ENV NODE_ENV=production \
     WEB_DIST=/app/web/dist \
     WORK_DIR=/tmp/loadlab \
     K6_NO_USAGE_REPORT=true
-USER bun
+# numeric, so Kubernetes can check runAsNonRoot; this is the image's "bun" user
+USER 1000:1000
 EXPOSE 8080
 ENTRYPOINT ["/sbin/tini", "--"]
 CMD ["bun", "src/api.ts"]

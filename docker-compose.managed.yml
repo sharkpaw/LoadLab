@@ -1,0 +1,128 @@
+# LoadLab for unattended installs: a prebuilt image, secrets from files and locked-down containers.
+# Use it on its own, not together with docker-compose.yml. Guide: docs/managed-install.md
+name: loadlab
+
+x-hardened: &hardened
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+x-app: &app
+  <<: *hardened
+  image: ${LOADLAB_IMAGE:?set LOADLAB_IMAGE to a released image, e.g. ghcr.io/<owner>/loadlab:<version>}
+  user: "1000:1000"
+  # k6 configuration, metric pipes and the health marker
+  tmpfs: ["/tmp:mode=1777,size=512m"]
+  depends_on:
+    postgres: { condition: service_healthy }
+    redis: { condition: service_healthy }
+
+x-env: &env
+  DATABASE_URL: postgres://loadlab@postgres:5432/loadlab
+  DATABASE_PASSWORD_FILE: /run/secrets/postgres_password
+  REDIS_URL: redis://redis:6379
+  MAX_VUS: ${MAX_VUS:-5000}
+  MAX_RATE: ${MAX_RATE:-20000}
+  MAX_DURATION_SEC: ${MAX_DURATION_SEC:-14400}
+  TZ: ${TZ:-UTC}
+
+services:
+  postgres:
+    <<: *hardened
+    image: postgres:17-alpine
+    user: "70:70"
+    tmpfs: ["/tmp", "/var/run/postgresql:mode=0775,uid=70,gid=70"]
+    environment:
+      POSTGRES_DB: loadlab
+      POSTGRES_USER: loadlab
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets: [postgres_password]
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+    networks: [backend]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U loadlab -d loadlab"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    <<: *hardened
+    image: redis:7.4-alpine
+    user: "999:1000"
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction"]
+    volumes: ["redisdata:/data"]
+    networks: [backend]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  loadlab:
+    <<: *app
+    command: ["bun", "src/api.ts"]
+    # put a TLS proxy in front; it can also join the "edge" network and use loadlab:8080
+    ports: ["${BIND:-127.0.0.1}:${PORT:-8080}:8080"]
+    environment:
+      <<: *env
+      PUBLIC_URL: ${PUBLIC_URL:?set PUBLIC_URL to the address users and API clients open}
+      TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-1}
+      BETTER_AUTH_SECRET_FILE: /run/secrets/auth_secret
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@example.com}
+      ADMIN_PASSWORD_FILE: /run/secrets/admin_password
+      BOOTSTRAP_API_KEY_FILE: /run/secrets/api_key
+      BOOTSTRAP_API_KEY_SCOPE: ${BOOTSTRAP_API_KEY_SCOPE:-admin}
+      WEBHOOK_PRIVATE_HOSTS: ${WEBHOOK_PRIVATE_HOSTS:-}
+      MCP_ALLOW_RUN: ${MCP_ALLOW_RUN:-false}
+      MCP_ALLOW_DEBUG: ${MCP_ALLOW_DEBUG:-true}
+      MCP_OAUTH: ${MCP_OAUTH:-true}
+    secrets: [postgres_password, auth_secret, admin_password, api_key]
+    networks: [backend, edge]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/api/ready"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  worker:
+    <<: *app
+    command: ["bun", "src/worker.ts"]
+    environment: *env
+    secrets: [postgres_password]
+    networks: [backend, edge]
+    deploy:
+      replicas: ${WORKER_REPLICAS:-1}
+    stop_grace_period: 70s
+    healthcheck:
+      test: ["CMD-SHELL", "find /tmp/loadlab/alive -mmin -1 | grep -q ."]
+      interval: 15s
+      timeout: 3s
+      retries: 4
+    ulimits:
+      nofile:
+        soft: 65535
+        hard: 65535
+    sysctls:
+      net.ipv4.ip_local_port_range: "1024 65535"
+      net.ipv4.tcp_tw_reuse: "1"
+
+networks:
+  # Postgres and Redis are only reachable from here
+  backend:
+    internal: true
+  edge:
+
+secrets:
+  postgres_password:
+    file: ${SECRETS_DIR:-./secrets}/postgres_password
+  auth_secret:
+    file: ${SECRETS_DIR:-./secrets}/auth_secret
+  admin_password:
+    file: ${SECRETS_DIR:-./secrets}/admin_password
+  api_key:
+    file: ${SECRETS_DIR:-./secrets}/api_key
+
+volumes:
+  pgdata:
+  redisdata:

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { SCOPES } from './access.js';
 
 // ---------------------------------------------------------------------------
 // Workflow DSL
@@ -260,7 +261,55 @@ export const PlanConfigSchema = z.object({
 });
 export type PlanConfig = z.infer<typeof PlanConfigSchema>;
 
+const label = z.string().trim().min(1).max(80).regex(/^[^\x00-\x1f]+$/);
+export const TargetSchema = z.object({
+  name: label,
+  baseUrl: z.string().url().regex(/^https?:\/\/[a-zA-Z0-9.-]+(:\d+)?(\/[^?#\\\s]*)?$/),
+  weight: z.number().int().min(1).max(10000).default(1),
+  marker: z.string().trim().min(3).max(128).optional(),
+  tag: label.default('—'),
+  variables: z.record(z.string(), z.string()).default({}),
+});
+export type Target = z.infer<typeof TargetSchema>;
+
+const timeOfDay = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'must be HH:MM');
+const HoursSchema = z
+  .strictObject({
+    timeZone: z.string().refine((tz) => {
+      try {
+        return !!new Intl.DateTimeFormat('en-US', { timeZone: tz });
+      } catch {
+        return false;
+      }
+    }, 'unknown time zone'),
+    start: timeOfDay,
+    end: timeOfDay,
+    days: z.array(z.number().int().min(1).max(7)).min(1).optional().describe('Days on which the hours start: 1 = Monday … 7 = Sunday; every day if left out'),
+  })
+  .refine((h) => h.start !== h.end, 'start and end cannot be the same');
+export type Hours = z.infer<typeof HoursSchema>;
+
+/** Safety limits of a site. A limit that is left out uses the default (see PRODUCTION_DEFAULTS); null turns it off. */
+export const SafetySchema = z.strictObject({
+  maxRate: z.number().int().min(1).nullable().optional().describe('Requests per second over all users and workers'),
+  maxVus: z.number().int().min(1).nullable().optional().describe('Virtual users'),
+  maxDurationSec: z.number().int().min(1).nullable().optional(),
+  hours: HoursSchema.nullable().optional().describe('Tests may only run between these times'),
+  safeMethodsOnly: z.boolean().optional().describe('Only GET and HEAD, apart from allowedWrites'),
+  allowedWrites: z
+    .array(z.strictObject({ method: z.enum(['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']), path: z.string().max(500).regex(/^\/[^\s#\\]*$/, 'must start with /') }))
+    .max(50)
+    .optional()
+    .describe('Exceptions to safeMethodsOnly. The whole path with its query string has to match; * stands for one part of the path'),
+  stopErrorRate: z.number().min(0).max(1).nullable().optional().describe('Stops a run when more than this share of its requests fails (0-1)'),
+});
+export type Safety = z.infer<typeof SafetySchema>;
+
 export const SiteInputSchema = z.object({
+  production: z.boolean().optional(),
+  safety: SafetySchema.optional(),
+  probeUrl: z.string().url().max(2048).regex(/^https?:\/\/[a-zA-Z0-9.-]+(:\d+)?(\/[^?#\\\s]*)?(\?format=(json|prometheus))?$/).nullable().optional(),
+  targets: z.array(TargetSchema).max(2000).refine((a) => new Set(a.map((x) => x.name)).size === a.length, 'duplicate target names').optional(),
   name: z.string().min(1).max(120),
   baseUrl: z.string().url().refine((u) => /^https?:\/\//.test(u), 'must be http(s)'),
   description: z.string().max(2000).optional(),
@@ -270,6 +319,60 @@ export const SiteInputSchema = z.object({
   datasets: z.record(z.string(), z.array(z.record(z.string(), z.any()))).optional(),
 });
 export type SiteInput = z.infer<typeof SiteInputSchema>;
+
+export const WorkflowInputSchema = z.object({
+  name: z.string().min(1).max(200),
+  description: z.string().optional(),
+  siteId: z.uuid().nullable().optional().describe('null = shared module for all sites'),
+  definition: WorkflowDefinitionSchema,
+  tags: z.array(z.string()).optional(),
+  status: z.enum(['draft', 'active', 'archived']).optional().describe('Default draft'),
+});
+
+export const PlanInputSchema = z.object({
+  name: z.string().min(1).max(200),
+  siteId: z.uuid(),
+  config: PlanConfigSchema,
+  notes: z.string().optional(),
+  schedule: z.string().nullable().optional().describe('Cron expression in the time zone of the server'),
+  status: z.enum(['draft', 'ready']).optional().describe('Default ready; only ready plans run on a schedule'),
+});
+
+/** What a caller can attach to a run it starts. */
+export const StartInputSchema = z.object({
+  externalRef: z.string().trim().min(1).max(200).optional().describe("The caller's own id for this run; it is returned, sent with webhooks and can be searched for"),
+});
+export interface StartOptions {
+  externalRef?: string;
+  /** Repeating a start with the same key answers with the first run instead of starting another one */
+  idempotencyKey?: string;
+}
+
+export const WEBHOOK_EVENTS = ['run.started', 'run.finished', 'run.failed', 'run.isolation', 'run.regression'] as const;
+export type WebhookEvent = (typeof WEBHOOK_EVENTS)[number];
+
+export const WebhookInputSchema = z.object({
+  name: z.string().trim().min(1, 'is required').max(120),
+  url: z.string().max(2048),
+  events: z.array(z.enum(WEBHOOK_EVENTS)).min(1, 'choose at least one event').transform((e) => [...new Set(e)]),
+  /** Only runs of this site; null = every site */
+  siteId: z.uuid().nullable().optional(),
+  enabled: z.boolean().default(true),
+});
+
+export const TokenInputSchema = z.object({
+  name: z.string().trim().min(1, 'is required').max(120),
+  scope: z.enum(SCOPES).default('read'),
+  siteIds: z.array(z.uuid()).min(1).max(200).nullable().optional(),
+  expiresAt: z.iso.datetime({ offset: true }).nullable().optional(),
+});
+
+export const RotateInputSchema = z.object({
+  /** How long the old secret keeps working (0 = stops now, at most 7 days) */
+  overlapSec: z.number().int().min(0).max(604_800).default(0),
+  /** A new expiry date; null removes it, leaving it out keeps the current one */
+  expiresAt: z.iso.datetime({ offset: true }).nullable().optional(),
+});
 
 export function formatZodError(err: z.ZodError): string[] {
   return err.issues.map((i) => `${i.path.length ? i.path.join('.') : '(root)'}: ${i.message}`);

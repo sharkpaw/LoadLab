@@ -4,10 +4,11 @@ import Fastify from 'fastify';
 import fastifyStatic from '@fastify/static';
 import { config, env } from './lib/config.js';
 import { migrate, waitForDb } from './lib/db.js';
-import { setupAuth } from './lib/auth.js';
+import { bootstrap } from './lib/bootstrap.js';
 import { verifyMail } from './lib/mailer.js';
 import { startReporter } from './lib/sysinfo.js';
 import { HttpError, janitorTick, schedulerTick } from './lib/services.js';
+import { cleanupDeliveries, webhookTick } from './lib/webhooks.js';
 import { registerRoutes } from './routes.js';
 import { registerMcp } from './mcp.js';
 
@@ -17,7 +18,7 @@ async function main() {
   }
   await waitForDb();
   await migrate();
-  await setupAuth();
+  await bootstrap();
   void verifyMail();
 
   const app = Fastify({ logger: { level: env.LOG_LEVEL }, bodyLimit: 50 * 1024 * 1024, trustProxy: (_addr: string, hop: number) => hop < config.trustProxyHops });
@@ -75,6 +76,8 @@ async function main() {
   const id = `api-${os.hostname()}-${process.pid}`;
   const stopReporter = startReporter('api', id);
   setInterval(() => schedulerTick().catch((e) => app.log.error(e, 'scheduler')), 30_000).unref();
+  setInterval(() => webhookTick().catch((e) => app.log.error(e, 'webhooks')), 2000).unref();
+  setInterval(() => cleanupDeliveries().catch((e) => app.log.error(e, 'webhooks')), 3600_000).unref();
   setInterval(() => janitorTick().catch((e) => app.log.error(e, 'janitor')), 15_000).unref();
 
   const close = async () => {
