@@ -546,7 +546,7 @@ export async function executeRun(run: RunRow, workerId: string, shard = 0): Prom
   let tick = 0;
   const timer = setInterval(() => {
     tick++;
-    probe?.sample(Math.floor((Date.now() - startedAt) / 1000));
+    probe?.sample(Math.round((Date.now() - startedAt) / 1000));
     const s = sampler?.sample();
     const cpu = s ? round(s.cpu, 1) : null;
     agg.flush();

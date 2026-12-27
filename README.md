@@ -38,6 +38,8 @@ k6 is a great engine, but a script per test and a terminal full of numbers don't
 
 ## Features
 
+See [Tenant load tests](docs/tenant-testing.md) for weighted targets, isolation checks, resource probes, capacity projections and CI regression gates.
+
 ### Workflows
 - **Visual flow editor** with step types: `page` (HTML plus its CSS/JS/images), `request` (any API call with JSON/form/raw body), `think` (user pause), `set` (variables), `group` (probability + repeat) and `include` (shared module, e.g. *Sign in*).
 - **Checks** (status, body contains, JSON path, max duration, header) and **extraction** from JSON, HTML (CSS selectors), regex, headers or cookies. Each can pick the first, a random or every match.

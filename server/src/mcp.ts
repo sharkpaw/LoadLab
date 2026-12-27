@@ -7,7 +7,8 @@ import { z } from 'zod';
 import { config } from './lib/config.js';
 import { auth } from './lib/auth.js';
 import * as svc from './lib/services.js';
-import { PROFILE_KINDS, WORKFLOW_DSL_DOC } from './lib/schemas.js';
+import { GateSchema } from './lib/gate.js';
+import { PROFILE_KINDS, SiteInputSchema, WORKFLOW_DSL_DOC } from './lib/schemas.js';
 
 const PROFILE_DOC = `
 ## Test profiles (profile.kind)
@@ -94,6 +95,8 @@ function trimRun(r: any) {
     capacity: r.capacity,
     summary: r.summary
       ? {
+          resources: s.resources,
+          isolation: s.isolation,
           durationSec: s.durationSec,
           requests: s.requests,
           errorRate: s.errorRate,
@@ -149,6 +152,8 @@ export function buildMcpServer(): McpServer {
       inputSchema: {
         name: z.string(),
         baseUrl: z.string().describe('https://example.com'),
+        targets: SiteInputSchema.shape.targets,
+        probeUrl: SiteInputSchema.shape.probeUrl,
         description: z.string().optional(),
         allowedHosts: z.array(z.string()).optional().describe('additional allowed hosts, e.g. api.example.com or *.example.com'),
         headers: z.record(z.string(), z.string()).optional(),
@@ -310,11 +315,18 @@ export function buildMcpServer(): McpServer {
     wrap(async ({ id, step }) => {
       const m = await svc.runMetricsList(id);
       const k = step ?? Math.max(1, Math.ceil(m.length / 120));
-      return m.filter((_, i) => i % k === 0).map((r: any) => ({ t: r.t, vus: r.vus, rps: r.rps, p95: r.p95, p99: r.p99, errRate: r.err_rate }));
+      return m.filter((_, i) => i % k === 0).map((r: any) => ({ t: r.t, vus: r.vus, rps: r.rps, p95: r.p95, p99: r.p99, errRate: r.err_rate, resource: r.resource }));
     }),
   );
 
   server.registerTool('stop_run', { title: 'Stop test', description: 'Stops a running or queued test.', inputSchema: { id: z.string() } }, wrap(async ({ id }) => svc.stopRun(id)));
+
+  server.registerTool(
+    'regression_gate',
+    { title: 'Regression gate', description: 'Check a completed run against a same-site baseline. Error increase is in percentage points, other limits in percent.',
+      inputSchema: GateSchema.extend({ id: z.uuid() }), annotations: { readOnlyHint: true } },
+    wrap(async ({ id, ...limits }) => svc.regressionGate(id, limits)),
+  );
 
   server.registerTool(
     'compare_runs',

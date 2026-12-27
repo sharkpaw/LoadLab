@@ -8,6 +8,7 @@ import { t, tServer } from '../lib/i18n';
 import { Alert, Badge, Button, Card, Loading, PageHeader, PassBadge, Stat, StatusBadge, cx, useToast } from '../components/ui';
 import { useConfirmStart } from '../components/StartConfirm';
 import { ChartGroup, SERIES, TimeChart } from '../components/charts';
+import { RegressionGate } from '../components/RegressionGate';
 import { TenantCapacity } from '../components/TenantCapacity';
 import { DebugTrace, type DebugEntry } from '../components/DebugTrace';
 
@@ -278,6 +279,8 @@ export default function RunDetailPage() {
 
       {(cap || run.kind === 'breakpoint') && <CapacityCard cap={cap} live={live} breach={breach} />}
 
+      {run.status === 'completed' && !run.isBaseline && run.kind !== 'debug' && <RegressionGate key={'gate-' + run.id} id={run.id} />}
+
       {run.status === 'completed' && s?.resources && ['constant_rate', 'constant_vus', 'breakpoint'].includes(run.kind) && (
         <TenantCapacity key={run.id} measured={s.resources} breakpoint={run.kind === 'breakpoint'}
           rps={run.kind === 'breakpoint' ? cap?.maxHealthy?.rps : s.rpsAvg} />
@@ -506,7 +509,23 @@ function StepsTable({ steps, dimension }: { steps: any[]; dimension?: string }) 
   const maxP95 = Math.max(...steps.map((s) => s.p95 ?? 0), 1);
   return (
     <Card title={dimension ?? t('Performance per step')} pad={false}>
-      <div className="overflow-x-auto">
+      {dimension && (
+        <div className="divide-y divide-line md:hidden">
+          {steps.map((s) => (
+            <div key={s.step} className="p-4">
+              <div className="flex justify-between gap-2 text-sm">
+                <strong className="break-all">{s.step === '\u001f' ? t('Others') : s.step}</strong>
+                <span className="shrink-0 text-ink-2">{fmtNum(s.count)} {t('requests')}</span>
+              </div>
+              <div className="mt-2 grid grid-cols-4 gap-1 text-xs text-ink-3">
+                {['p50', 'p95', 'p99'].map((k) => <div key={k}>{k}<div className="tabular mt-1 text-ink">{fmtMs(s[k])}</div></div>)}
+                <div>{t('Errors')}<div className={cx('tabular mt-1', s.fails ? 'text-bad' : 'text-ink')}>{fmtPct(s.errRate)}</div></div>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      <div className={cx('overflow-x-auto', dimension && 'hidden md:block')}>
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b border-line text-left text-xs text-ink-3">

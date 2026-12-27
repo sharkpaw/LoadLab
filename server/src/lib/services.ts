@@ -1,3 +1,4 @@
+import { evaluateGate, GateSchema } from './gate.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { CronExpressionParser } from 'cron-parser';
@@ -695,6 +696,24 @@ export async function setBaseline(id: string, value: boolean) {
     await tx.update(runs).set({ isBaseline: value }).where(eq(runs.id, id));
   });
   return { ok: true };
+}
+
+export async function regressionGate(id: string, input: unknown) {
+  const parsed = GateSchema.safeParse(input);
+  if (!parsed.success) throw new HttpError(400, 'Invalid gate limits', formatZodError(parsed.error));
+  const limits = parsed.data;
+  const fields = { id: runs.id, siteId: runs.siteId, status: runs.status, kind: runs.kind, summary: runs.summary };
+  const [current] = await db.select(fields).from(runs).where(eq(runs.id, asUuid(id, 'run')));
+  if (!current) notFound('Run');
+  const [reference] = await db.select(fields).from(runs).where(and(
+    eq(runs.siteId, current.siteId), ne(runs.id, id),
+    limits.baselineId ? eq(runs.id, limits.baselineId) : eq(runs.isBaseline, true),
+  )).limit(1);
+  if (!reference) notFound('Baseline');
+  if ([current, reference].some((r) => r.status !== 'completed' || r.kind === 'debug' || !r.summary?.requests)) {
+    throw new HttpError(409, 'Gate requires two completed load runs with requests');
+  }
+  return { id, baselineId: reference.id, ...evaluateGate(reference.summary!, current.summary!, limits) };
 }
 
 export async function compareRuns(a: string, b: string) {

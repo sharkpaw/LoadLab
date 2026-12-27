@@ -39,8 +39,8 @@ export default function ComparePage() {
   if (error || !data) return <Alert tone="bad">{error}</Alert>;
 
   const stepRows = (() => {
-    const bm = new Map<string, any>((data.b.summary?.steps ?? []).map((s: any) => [s.flow + '|' + s.step, s]));
-    return (data.a.summary?.steps ?? []).map((s: any) => ({ a: s, b: bm.get(s.flow + '|' + s.step) }));
+    const bm = new Map<string, any>((data.b.summary?.steps ?? []).map((s: any) => [JSON.stringify([s.dimension, s.flow, s.step]), s]));
+    return (data.a.summary?.steps ?? []).map((s: any) => ({ a: s, b: bm.get(JSON.stringify([s.dimension, s.flow, s.step])) }));
   })();
 
   return (
@@ -133,9 +133,10 @@ export default function ComparePage() {
                 {stepRows.map(({ a: x, b: y }: any) => {
                   const d = y && x.p95 ? ((y.p95 - x.p95) / x.p95) * 100 : null;
                   return (
-                    <tr key={x.flow + x.step} className="border-b border-line/60">
+                    <tr key={JSON.stringify([x.dimension, x.flow, x.step])} className="border-b border-line/60">
                       <td className="px-4 py-2">
-                        {x.step} <span className="text-xs text-ink-3">· {x.flow}</span>
+                        {x.dimension && x.step === '\u001f' ? t('Others') : x.step}{' '}
+                        <span className="text-xs text-ink-3">· {x.dimension === 'target' ? t('Targets') : x.dimension === 'tag' ? t('Target tags') : x.flow}</span>
                       </td>
                       <td className="tabular px-4 py-2 text-right">{fmtMs(x.p95)}</td>
                       <td className="tabular px-4 py-2 text-right">{fmtMs(y?.p95)}</td>

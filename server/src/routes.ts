@@ -174,6 +174,7 @@ export function registerRoutes(app: FastifyInstance) {
     api.get<{ Params: { id: string } }>('/api/runs/:id/metrics', async (req) => svc.runMetricsList(req.params.id));
     api.post<{ Params: { id: string }; Body: { force?: boolean } }>('/api/runs/:id/stop', async (req) => svc.stopRun(req.params.id, !!req.body?.force));
     api.post<{ Params: { id: string } }>('/api/runs/:id/rerun', async (req) => svc.rerun(req.params.id, 'panel'));
+    api.post<{ Params: { id: string } }>('/api/runs/:id/gate', async (req) => svc.regressionGate(req.params.id, req.body ?? {}));
     api.post<{ Params: { id: string }; Body: { value: boolean } }>('/api/runs/:id/baseline', async (req) => svc.setBaseline(req.params.id, req.body?.value !== false));
     api.delete<{ Params: { id: string } }>('/api/runs/:id', async (req) => svc.deleteRun(req.params.id));
 
