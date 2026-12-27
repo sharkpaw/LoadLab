@@ -259,7 +259,8 @@ async function deliver() {
   const claimed = await db
     .update(webhookDeliveries)
     .set({ attempts: sql`${webhookDeliveries.attempts} + 1`, nextAttemptAt: sql`now() + make_interval(secs => ${LEASE_SEC})` })
-    .where(inArray(webhookDeliveries.id, due))
+    // ARRAY(…) runs the subquery once; with IN, Postgres may repeat it per row and lock more than the limit
+    .where(sql`${webhookDeliveries.id} = ANY(ARRAY(${due}))`)
     .returning();
   await Promise.all(claimed.map(send));
 }

@@ -61,9 +61,12 @@ await step('the same Idempotency-Key never starts a second run', async () => {
   assert(first.replayed === false && first.externalRef === 'job-1', JSON.stringify(first));
   const again = await api('POST /api/plans/:id/start', { id: plan.id, headers, body: { externalRef: 'job-1' } });
   assert(again.id === first.id && again.replayed === true, 'replay');
+  const taken = (id: string) => waitRun(id, ['running', 'completed', 'failed', 'stopped']);
+  await taken(first.id);
   // also when they arrive together
   const many = await Promise.all(Array.from({ length: 12 }, () => start(plan.id, 'burst', { externalRef: 'job-2' })));
   assert(many.every((r) => r.status === 200) && new Set(many.map((r) => r.data.id)).size === 1 && many.filter((r) => !r.data.replayed).length === 1, JSON.stringify(many.map((r) => [r.status, r.data.id, r.data.replayed])));
+  await taken(many[0].data.id);
   assert((await start(plan.id, 'order-1', { externalRef: 'other' })).status === 409, 'same key, different request');
   assert((await start(plan.id, 'x'.repeat(201))).status === 400, 'key too long');
   // the keys of two callers don't meet

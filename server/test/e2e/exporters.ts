@@ -1,7 +1,7 @@
 // Resource readings from a real node_exporter and a real Netdata that watch the same machine. The workers must reach both:
 //   NODE_EXPORTER=http://node:9100/metrics NETDATA='http://netdata:19999/api/v1/allmetrics?format=json' \
 //   BASE_URL=http://localhost:8080 TARGET_URL=http://target:8080 ADMIN_PASSWORD=… bun test/e2e/exporters.ts
-import { TARGET, EMAIL, PASSWORD, ok, assert, waitRun } from './client';
+import { TARGET, EMAIL, PASSWORD, ok, assert, begin, waitRun } from './client';
 
 const env = (name: string) => process.env[name] ?? (console.error(`${name} is not set`), process.exit(2));
 const probes = { node: env('NODE_EXPORTER'), netdata: env('NETDATA') };
@@ -13,7 +13,7 @@ async function measure(probeUrl: string): Promise<{ siteId: string; runId: strin
   const site = await ok('POST', '/api/sites', { name: `Exporter ${Date.now()}`, baseUrl: TARGET, allowedHosts: [new URL(probeUrl).hostname], probeUrl });
   const wf = await ok('POST', '/api/workflows', { siteId: site.id, name: 'Read', status: 'active', definition: { steps: [{ type: 'request', name: 'Open', url: '/record' }] } });
   const plan = await ok('POST', '/api/plans', { siteId: site.id, name: 'Plan', config: { flows: [{ workflowId: wf.id }], profile: { kind: 'constant_vus', vus: 5, duration: 20 } } });
-  return { siteId: site.id, runId: (await ok('POST', `/api/plans/${plan.id}/start`)).id };
+  return { siteId: site.id, runId: (await begin(`/api/plans/${plan.id}/start`)).id };
 }
 
 // at the same time on two workers, so both exporters see the same load

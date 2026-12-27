@@ -193,8 +193,9 @@ PUT /api/sites/{id}
 - `allowedWrites` are exceptions to `safeMethodsOnly`. Method and path have to match completely, including the query string.
   `*` stands for one part of the path (`/*/login`). Paths with `..`, `//` or encoded slashes never match. A `GET` address that
   changes data cannot be detected; leave such addresses out of your workflows.
-- The rate counts requests that LoadLab sends. Within a single second there can be one more per worker. The resource probe
-  adds one request per second to its own endpoint.
+- The rate counts requests that LoadLab sends, on average over a few seconds. Within a single second there can be one more per
+  worker, or a short burst if the worker's machine is overloaded and k6 stalls. The resource probe adds one request per
+  second to its own endpoint.
 - Browser workflows cannot run while `maxRate` or `safeMethodsOnly` is set, because Chromium sends requests on its own.
 - A refused start answers 400 (plan over a limit) or 409 (outside the hours). A refused schedule shows its reason in
   `scheduleError` of the plan.

@@ -76,4 +76,15 @@ async function waitRun(id: string, until: string[], timeoutSec = 180) {
   throw new Error(`run ${id} did not reach ${until.join('/')} in ${timeoutSec}s`);
 }
 
+/** Starts something and waits until a worker has taken it, so that the queue is empty again. */
+export async function begin(path: string, body: unknown = {}) {
+  const r = await ok('POST', path, body);
+  await waitRun(r.id, ['running', 'completed', 'failed', 'stopped']);
+  return r;
+}
+
+export async function onlineWorkers(): Promise<number> {
+  return (await ok('GET', '/api/system')).nodes.filter((n: any) => n.role === 'worker' && n.online).length;
+}
+
 export { BASE, TARGET, EMAIL, PASSWORD, ok, call, assert, waitRun };

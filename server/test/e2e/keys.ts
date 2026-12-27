@@ -1,6 +1,6 @@
 // What scoped and site-limited API keys may and may not do, over REST and MCP. Needs a running stack:
 //   BASE_URL=http://localhost:8080 TARGET_URL=http://target:8080 ADMIN_PASSWORD=… bun test/e2e/keys.ts
-import { TARGET, EMAIL, PASSWORD, ok, call, assert, asKey, mcpTool, waitRun } from './client';
+import { TARGET, EMAIL, PASSWORD, ok, call, assert, asKey, begin, mcpTool, waitRun } from './client';
 
 await ok('POST', '/api/auth/sign-in/email', { email: EMAIL, password: PASSWORD });
 const site = (name: string) => ok('POST', '/api/sites', { name: `${name} ${Date.now()}`, baseUrl: TARGET, variables: { password: 'secret-value' } });
@@ -9,7 +9,7 @@ const [mine, other] = [await site('Mine'), await site('Other')];
 const setup = async (siteId: string) => {
   const wf = await ok('POST', '/api/workflows', { siteId, name: 'Read', status: 'active', definition });
   const plan = await ok('POST', '/api/plans', { siteId, name: 'Plan', config: { flows: [{ workflowId: wf.id }], profile: { kind: 'constant_vus', vus: 1, duration: 3 } } });
-  const run = await ok('POST', `/api/plans/${plan.id}/start`);
+  const run = await begin(`/api/plans/${plan.id}/start`);
   return { wf, plan, run };
 };
 const own = await setup(mine.id);

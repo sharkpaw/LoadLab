@@ -2,7 +2,7 @@
 // WEBHOOK_PRIVATE_HOSTS=<host of TARGET_URL>:
 //   BASE_URL=http://localhost:8080 TARGET_URL=http://target:8080 ADMIN_PASSWORD=… bun test/e2e/webhooks.ts
 import crypto from 'node:crypto';
-import { TARGET, EMAIL, PASSWORD, ok, call, assert, asKey, waitRun } from './client';
+import { TARGET, EMAIL, PASSWORD, ok, call, assert, asKey, begin, onlineWorkers, waitRun } from './client';
 
 await ok('POST', '/api/auth/sign-in/email', { email: EMAIL, password: PASSWORD });
 const step = async (name: string, fn: () => Promise<void>) => {
@@ -19,12 +19,12 @@ const tenants = await newSite('Tenants', { targets });
 const fetchTarget = async (path: string) => JSON.parse((await ok('POST', `/api/sites/${site.id}/probe`, { path })).jsonPreview);
 const hook = (body: object = {}) => ({ name: 'Receiver', url: `${TARGET}/hook`, events: ALL, ...body });
 
-async function start(siteId: string, url: string, profile: object, planId?: string) {
+async function start(siteId: string, url: string, profile: object, planId?: string, queue = false) {
   if (!planId) {
     const wf = await ok('POST', '/api/workflows', { siteId, name: 'Flow', status: 'active', definition: { steps: [{ type: 'request', name: 'Open', url, abortOnFail: false }] } });
     planId = (await ok('POST', '/api/plans', { siteId, name: 'Plan', config: { flows: [{ workflowId: wf.id }], profile } })).id as string;
   }
-  const r = await ok('POST', `/api/plans/${planId}/start`);
+  const r = queue ? await ok('POST', `/api/plans/${planId}/start`) : await begin(`/api/plans/${planId}/start`);
   return { id: r.id as string, planId };
 }
 
@@ -113,13 +113,13 @@ await step('a slower run than the baseline of the same plan is a regression', as
 
 await step('a canceled run reports only its end', async () => {
   const long = { kind: 'constant_vus', vus: 1, duration: 60 };
-  const busy = [await start(site.id, '/record', long), await start(site.id, '/record', long)];
-  for (const b of busy) await waitRun(b.id, ['running']);
-  const queued = await start(site.id, '/record', long);
+  const busy: { id: string }[] = [];
+  for (let i = await onlineWorkers(); i > 0; i--) busy.push(await start(site.id, '/record', long));
+  const queued = await start(site.id, '/record', long, undefined, true);
   await ok('POST', `/api/runs/${queued.id}/stop`);
   for (const b of busy) await ok('POST', `/api/runs/${b.id}/stop`);
   for (const b of busy) await waitRun(b.id, ENDED);
-  const got = (await received(5, 20)).filter((h) => h.json.run.id === queued.id);
+  const got = (await received(2 * busy.length + 1, 20)).filter((h) => h.json.run.id === queued.id);
   assert(got.length === 1 && got[0].json.event === 'run.finished' && got[0].json.run.status === 'canceled', got.map((h) => h.json.event).join());
 });
 
