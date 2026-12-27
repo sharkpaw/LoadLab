@@ -84,7 +84,7 @@ export function RunOnEditor({ value, workers, onChange, problems, workersOnline 
               <Icon className="size-4 shrink-0 text-ink-3" />
               <span className="min-w-0 flex-1">
                 <span className="block truncate font-medium">{s.name}</span>
-                <span className="block truncate text-xs text-ink-3">{[s.location, s.maxVus && t('up to {n} users', { n: fmtNum(s.maxVus) })].filter(Boolean).join(' · ')}</span>
+                <span className="block text-xs text-ink-3">{[s.location, s.maxVus && t('up to {n} users', { n: fmtNum(s.maxVus) })].filter(Boolean).join(' · ')}</span>
               </span>
               <TestServerStatus status={s.status} />
             </label>

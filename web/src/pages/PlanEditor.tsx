@@ -195,7 +195,7 @@ export default function PlanEditorPage({ me }: { me: Me }) {
       )}
 
       <div className="grid gap-4 xl:grid-cols-3">
-        <div className="space-y-4 xl:col-span-2">
+        <div className="min-w-0 space-y-4 xl:col-span-2">
           <Card title={t('General')}>
             <div className="grid gap-3 md:grid-cols-2">
               <Field label={t('Plan name')}>
@@ -270,7 +270,7 @@ export default function PlanEditorPage({ me }: { me: Me }) {
           </Card>
         </div>
 
-        <div className="space-y-4">
+        <div className="min-w-0 space-y-4">
           <Card title={t('Summary')}>
             {preview?.ok ? (
               <dl className="grid grid-cols-2 gap-y-2 text-sm">

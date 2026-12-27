@@ -230,4 +230,6 @@ $('disconnect').onclick = () => {
 };
 
 refresh().catch(showError);
+// covered or hidden, the page stands still; it must not greet its owner with old numbers
+document.addEventListener('visibilitychange', () => document.hidden || refresh().catch(() => {}));
 setInterval(() => document.hidden || refresh().catch(() => {}), 1000);

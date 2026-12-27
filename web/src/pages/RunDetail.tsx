@@ -416,7 +416,7 @@ export default function RunDetailPage() {
                     rows={s.workers.map((w: any) => {
                       const place = s.origin?.find((o: any) => o.id && o.id === w.testServerId);
                       return [
-                        <span>
+                        <span className="block min-w-40 break-normal">
                           {w.shard}. {w.workerId} <span className="text-xs text-ink-3">{place ? place.location : t('LoadLab itself')}</span>
                         </span>,
                         fmtNum(w.requests),
