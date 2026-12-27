@@ -2,11 +2,12 @@ import os from 'node:os';
 import { existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { config, env } from './lib/config.js';
-import { and, asc, eq, gt, inArray, lte, or } from 'drizzle-orm';
+import { and, asc, eq, gt, lte, or } from 'drizzle-orm';
 import { db, migrate, waitForDb } from './lib/db.js';
 import { runs } from './db/schema.js';
 import { createRedis, keys, redis } from './lib/redis.js';
 import { startReporter } from './lib/sysinfo.js';
+import { claimNext } from './worker/queue.js';
 import { active, executeRun, reportShardCrash, type RunRow } from './worker/executor.js';
 
 const workerId = env.WORKER_ID ?? `worker-${os.hostname()}-${process.pid}`;
@@ -53,18 +54,7 @@ async function claim(): Promise<RunRow | null> {
   const fits = hasBrowser
     ? or(and(eq(runs.browser, false), lte(runs.shards, idle.all)), and(eq(runs.browser, true), lte(runs.shards, idle.browser)))
     : and(eq(runs.browser, false), lte(runs.shards, idle.all));
-  const next = db
-    .select({ id: runs.id })
-    .from(runs)
-    .where(and(eq(runs.status, 'queued'), fits))
-    .orderBy(asc(runs.createdAt))
-    .limit(1)
-    .for('update', { skipLocked: true });
-  const [r] = await db
-    .update(runs)
-    .set({ status: 'starting', workerId })
-    .where(and(inArray(runs.id, next), eq(runs.status, 'queued')))
-    .returning(runColumns);
+  const [r] = await claimNext(db, workerId, fits).returning(runColumns);
   return r ?? null;
 }
 
