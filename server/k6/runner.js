@@ -140,8 +140,9 @@ function originOf(url) {
   return m ? m[1] : '';
 }
 
+// The host the request really goes to. An address with user info is refused: "http://shop.example@other.example/" goes to other.example
 function hostOf(url) {
-  const m = /^https?:\/\/([^/?#:@\\\s]+)(?::\d+)?(?:[/?#]|$)/i.exec(url);
+  const m = /^https?:\/\/(\[[0-9a-f:.]+\]|[^/?#:@\\\s]+)(?::\d+)?(?:[/?#]|$)/i.exec(url);
   return m ? m[1].toLowerCase() : null;
 }
 
@@ -193,6 +194,23 @@ function absoluteUrl(u, ctx, relativeTo) {
     return base.substring(0, base.lastIndexOf('/') + 1) + u.replace(/^(\.\/)+/, '');
   }
   return ctx.baseUrl + '/' + u;
+}
+
+// Location comes from the server, so it is resolved here as it is and never rendered.
+function redirectUrl(location, from) {
+  if (/^[a-z][a-z0-9+.-]*:/i.test(location)) return location;
+  if (location.startsWith('//')) return from.split(':')[0] + ':' + location;
+  const origin = originOf(from);
+  const base = from.slice(origin.length).split(/[?#]/)[0] || '/';
+  const [, path, rest] = /^([^?#]*)(.*)$/.exec(location);
+  if (!path) return origin + base + rest;
+  const out = [];
+  for (const part of (path[0] === '/' ? path : base.slice(0, base.lastIndexOf('/') + 1) + path).split('/').slice(1)) {
+    if (part === '..') out.pop();
+    else if (part !== '.') out.push(part);
+  }
+  if (/\/\.\.?$/.test('/' + path)) out.push('');
+  return origin + '/' + out.join('/') + rest;
 }
 
 function withQuery(url, query, ctx) {
@@ -386,31 +404,35 @@ function inspectResponse(res, ctx, tags, method) {
   }
 }
 
-// k6 cannot check where a redirect leads, and does not count it against its rate limit. So every hop is requested
-// here: it stays on the allowlist, keeps the site's safety limits and is searched for foreign markers. Location
-// comes from the server and is never rendered.
+const REDIRECTS = [301, 302, 303, 307, 308];
+
+// k6 cannot check where a redirect leads, and does not count it against its rate limit. So its own following is off
+// (`redirects: 0`) and every hop is requested here: it stays on the allowlist, keeps the site's safety limits and is
+// searched for foreign markers.
 function followRedirects(first, from, method, body, params, ctx, tags) {
+  const start = hostOf(from);
   let res = first;
   let url = from;
-  for (let hop = 0; hop < 10 && [301, 302, 303, 307, 308].indexOf(res.status) !== -1 && res.headers.Location; hop++) {
-    const next = absoluteUrl(res.headers.Location, ctx, url);
+  for (let hop = 0; hop < 10 && REDIRECTS.indexOf(res.status) !== -1 && res.headers.Location; hop++) {
+    const next = redirectUrl(res.headers.Location, url);
+    const host = hostOf(next);
     if (!hostAllowed(next)) {
-      console.warn(`blocked redirect to disallowed host: ${hostOf(next) || 'invalid URL'}`);
-      return { res, url, blocked: true };
+      console.warn(`blocked redirect to disallowed host: ${host || 'invalid URL'}`);
+      return { res, url, blocked: 'redirects to a host that is not allowed' };
     }
     const keepBody = res.status === 307 || res.status === 308;
     if (!requestAllowed(keepBody ? method : 'GET', next, params.headers)) {
       console.warn(`blocked ${method} redirect: not allowed by the site's safety limits`);
-      return { res, url, blocked: true };
+      return { res, url, blocked: 'redirect not allowed by the safety limits of this site' };
     }
+    // credentials stay with the first host and its subdomains, as when k6 follows
+    const keepAuth = host === start || host.endsWith('.' + start);
     const headers = {};
     for (const k of Object.keys(params.headers)) {
       const name = k.toLowerCase();
-      if (!keepBody && name.startsWith('content-')) continue;
-      if (originOf(next) !== originOf(url) && (name === 'authorization' || name === 'cookie')) continue;
-      headers[k] = params.headers[k];
+      if ((keepBody || !name.startsWith('content-')) && (keepAuth || (name !== 'authorization' && name !== 'cookie'))) headers[k] = params.headers[k];
     }
-    params = { ...params, headers };
+    params = Object.assign({}, params, { headers });
     if (!keepBody) {
       if (method !== 'HEAD') method = 'GET';
       body = null;
@@ -461,15 +483,16 @@ function httpStep(step, ctx, flowName) {
   const params = { headers, tags, redirects: 0, timeout: step.timeoutMs ? `${step.timeoutMs}ms` : CONFIG.timeout, jar: ctx.jar };
   if (step.expectStatus && step.expectStatus.length) params.responseCallback = http.expectedStatuses(...step.expectStatus);
 
+  const follow = step.followRedirects !== false;
   let res = http.request(method, url, body, params);
   inspectResponse(res, ctx, tags, method);
   let blocked = false;
-  if (step.followRedirects !== false) ({ res, url, blocked } = followRedirects(res, url, method, body, params, ctx, tags));
+  if (follow) ({ res, url, blocked } = followRedirects(res, url, method, body, params, ctx, tags));
 
   let ok = !blocked && res.status !== 0 && !(res.error && res.status === 0);
   if (step.expectStatus && step.expectStatus.length) ok = ok && step.expectStatus.indexOf(res.status) !== -1;
   // a redirect left over here led nowhere (no Location, or a loop): the page was never reached
-  else ok = ok && res.status < (step.followRedirects !== false ? 300 : 400);
+  else ok = ok && res.status < 400 && !(follow && REDIRECTS.indexOf(res.status) !== -1);
 
   const chk = runChecks(res, step, flowName);
   ok = ok && chk.ok;
@@ -489,7 +512,7 @@ function httpStep(step, ctx, flowName) {
     status: res.status,
     durationMs: Math.round(res.timings.duration * 10) / 10,
     ok,
-    error: res.error || undefined,
+    error: blocked || res.error || undefined,
     checks: chk.results,
     extracted: Object.fromEntries(Object.entries(ex.out).map(([k, v]) => [k, truncate(v, 300)])),
     bodyPreview: truncate(String(res.body || ''), ok ? 300 : 1500),
@@ -515,11 +538,17 @@ function loadAssets(res, pageUrl, step, ctx, flowName) {
   }
   if (!urls.length) return;
   const tags = { ...targetTags(ctx), flow: flowName, step: `${step.name} (assets)`, name: `${step.name} (assets)` };
+  const params = { headers: {}, tags, redirects: 0, jar: ctx.jar, timeout: CONFIG.timeout };
   if (ctx.target && ctx.target.marker) {
-    for (const u of urls) inspectResponse(http.get(u, { tags, redirects: 0, jar: ctx.jar, timeout: CONFIG.timeout }), ctx, tags, 'GET');
+    for (const u of urls) {
+      const first = http.get(u, params);
+      inspectResponse(first, ctx, tags, 'GET');
+      followRedirects(first, u, 'GET', null, params, ctx, tags);
+    }
     return;
   }
-  http.batch(urls.map((u) => ['GET', u, null, { redirects: 0, tags, jar: ctx.jar, timeout: CONFIG.timeout }]));
+  const found = http.batch(urls.map((u) => ['GET', u, null, params]));
+  urls.forEach((u, i) => followRedirects(found[i], u, 'GET', null, params, ctx, tags));
 }
 
 function shouldRun(step) {
