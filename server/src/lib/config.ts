@@ -73,6 +73,8 @@ export const env = createEnv({
     MCP_ALLOW_RUN: flag(false),
     MCP_ALLOW_DEBUG: flag(true),
     MCP_OAUTH: flag(true),
+    /** Hosts that webhooks may reach although they are private or use HTTP (comma-separated) */
+    WEBHOOK_PRIVATE_HOSTS: z.string().default(''),
     SMTP_HOST: z.string().optional(),
     SMTP_PORT: int(587),
     SMTP_SECURE: flag(false),
@@ -116,6 +118,7 @@ export const config = {
     pass: env.SMTP_PASS ?? '',
     from: env.SMTP_FROM,
   },
+  webhookPrivateHosts: env.WEBHOOK_PRIVATE_HOSTS.split(',').map((h) => h.trim().toLowerCase()).filter(Boolean),
   mcpToken: env.MCP_TOKEN ?? '',
   mcpAllowRun: env.MCP_ALLOW_RUN,
   mcpAllowDebug: env.MCP_ALLOW_DEBUG,

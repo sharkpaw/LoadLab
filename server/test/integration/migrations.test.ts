@@ -68,6 +68,12 @@ describe.skipIf(!server)('upgrade of a filled database', () => {
     expect(db.query(`INSERT INTO api_tokens (name, token_hash, prefix, scope) VALUES ('x', 'h', 'p', 'root')`)).rejects.toThrow('api_tokens_scope_check');
   });
 
+  test('old runs do not trigger webhooks, new ones do', async () => {
+    expect(await rows('SELECT notified, count(*)::int AS n FROM runs GROUP BY 1')).toEqual([{ notified: 2, n: 500 }]);
+    const [r] = await rows(`INSERT INTO runs (site_id, name, kind, config) SELECT site_id, 'New', 'soak', '{}' FROM runs LIMIT 1 RETURNING notified`);
+    expect(r.notified).toBe(0);
+  });
+
   test('existing sites have no safety limits until somebody sets them', async () => {
     expect(await rows('SELECT production, safety, variables FROM sites')).toEqual([{ production: false, safety: {}, variables: { a: 'b' } }]);
   });

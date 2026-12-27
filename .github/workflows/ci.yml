@@ -98,6 +98,7 @@ jobs:
       SERVICE_PASSWORD_ADMIN: ci-admin-password
       ADMIN_EMAIL: admin@example.com
       PUBLIC_URL: http://localhost:8080
+      WEBHOOK_PRIVATE_HOSTS: target-api
       # two workers, so the smoke test can split a run across them
       WORKER_REPLICAS: 2
       # and one with Chromium, for the browser workflow step
@@ -144,6 +145,14 @@ jobs:
           TARGET_URL: http://target-api:8080
           ADMIN_PASSWORD: ${{ env.SERVICE_PASSWORD_ADMIN }}
         run: bun test/e2e/safety.ts
+
+      - name: Webhooks
+        working-directory: server
+        env:
+          BASE_URL: http://localhost:8080
+          TARGET_URL: http://target-api:8080
+          ADMIN_PASSWORD: ${{ env.SERVICE_PASSWORD_ADMIN }}
+        run: bun test/e2e/webhooks.ts
 
       - name: Unattended install
         env:

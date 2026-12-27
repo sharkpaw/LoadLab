@@ -1,0 +1,1 @@
+ALTER TABLE "runs" ALTER COLUMN "notified" SET DEFAULT 0;

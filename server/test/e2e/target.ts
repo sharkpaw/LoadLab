@@ -15,6 +15,11 @@ function stats() {
   return { total: seen.length, peakPerSecond: peak, writes: [...new Set(writes)] };
 }
 
+// A webhook receiver: POST /hook, and GET /hooks takes the oldest one away. /hook?fail answers 500 every other time.
+const hooks: { headers: Record<string, string>; body: string }[] = [];
+let failed = false;
+let delay = 15;
+
 Bun.serve({
   port: 8080,
   idleTimeout: 0,
@@ -35,6 +40,16 @@ Bun.serve({
         cpuCores, memoryBytes: process.memoryUsage().rss, diskBytes: (disk.blocks - disk.bfree) * disk.bsize,
       });
     }
+    if (pathname === '/hook') {
+      hooks.push({ headers: request.headers.toJSON(), body: await request.text() });
+      if (search === '?redirect') return new Response('', { status: 302, headers: { location: '/hook' } });
+      if (search === '?fail' && (failed = !failed)) return new Response('', { status: 500 });
+      return new Response('thanks');
+    }
+    if (pathname === '/hooks') return Response.json(hooks.shift() ?? null);
+    // GET /tunable takes as long as the last GET /tune?<ms> said
+    if (pathname === '/tune') return Response.json((delay = Number(search.slice(1))));
+    if (pathname === '/tunable') return Bun.sleep(delay).then(() => new Response('ok'));
     seen.push({ at: performance.now(), method: request.method, path: pathname });
     if (seen.length > 50_000) seen.splice(0, 10_000);
     if (pathname === '/broken') return new Response('', { status: 500 });

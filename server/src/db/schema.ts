@@ -2,10 +2,10 @@
 // After changes: bun run db:generate  (generates SQL under migrations/; applied automatically on startup)
 // Column names become snake_case automatically via drizzle `casing: 'snake_case'`.
 import { sql } from 'drizzle-orm';
-import { bigint, bigserial, boolean, check, index, integer, jsonb, pgTable, primaryKey, real, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { bigint, bigserial, boolean, check, index, integer, jsonb, pgTable, primaryKey, real, smallint, text, timestamp, uuid } from 'drizzle-orm/pg-core';
 import type { Reading } from '../worker/probe.js';
 import type { RunnerConfig } from '../lib/compiler.js';
-import type { PlanConfig, Safety, Target, WorkflowDefinition } from '../lib/schemas.js';
+import type { PlanConfig, Safety, Target, WebhookEvent, WorkflowDefinition } from '../lib/schemas.js';
 import { SCOPES } from '../lib/access.js';
 
 const createdAt = () => timestamp({ withTimezone: true }).notNull().defaultNow();
@@ -119,6 +119,8 @@ export const runs = pgTable(
     error: text(),
     logs: text(),
     isBaseline: boolean().notNull().default(false),
+    /** Webhook events created so far: 0 = none, 1 = started, 2 = finished */
+    notified: smallint().notNull().default(0),
     createdAt: createdAt(),
     startedAt: timestamp({ withTimezone: true }),
     finishedAt: timestamp({ withTimezone: true }),
@@ -127,6 +129,7 @@ export const runs = pgTable(
     index().on(t.siteId, t.createdAt.desc()),
     index().on(t.status, t.createdAt),
     index().on(t.planId),
+    index().on(t.createdAt).where(sql`notified < 2`),
     check('runs_status_check', sql`${t.status} IN ('queued', 'starting', 'running', 'stopping', 'completed', 'stopped', 'failed', 'canceled')`),
   ],
 );
@@ -179,6 +182,45 @@ export const apiTokens = pgTable(
     lastUsedAt: timestamp({ withTimezone: true }),
   },
   (t) => [check('api_tokens_scope_check', sql`${t.scope} IN ('read', 'run', 'manage', 'admin')`)],
+);
+
+export const webhooks = pgTable('webhooks', {
+  id: uuid().primaryKey().defaultRandom(),
+  name: text().notNull(),
+  url: text().notNull(),
+  events: text().array().$type<WebhookEvent[]>().notNull(),
+  siteId: uuid().references(() => sites.id, { onDelete: 'cascade' }),
+  /** Encrypted with the auth secret; it has to be readable to sign with it */
+  secret: text().notNull(),
+  enabled: boolean().notNull().default(true),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
+/** Outbox: an event is stored before it is sent, so a restart loses nothing. */
+export const webhookDeliveries = pgTable(
+  'webhook_deliveries',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    webhookId: uuid()
+      .notNull()
+      .references(() => webhooks.id, { onDelete: 'cascade' }),
+    runId: uuid().references(() => runs.id, { onDelete: 'set null' }),
+    event: text().$type<WebhookEvent | 'ping'>().notNull(),
+    payload: jsonb().$type<Record<string, unknown>>().notNull(),
+    status: text({ enum: ['pending', 'delivered', 'failed'] }).notNull().default('pending'),
+    attempts: integer().notNull().default(0),
+    nextAttemptAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+    responseStatus: integer(),
+    error: text(),
+    createdAt: createdAt(),
+    finishedAt: timestamp({ withTimezone: true }),
+  },
+  (t) => [
+    index().on(t.webhookId, t.createdAt.desc()),
+    index().on(t.nextAttemptAt).where(sql`status = 'pending'`),
+    check('webhook_deliveries_status_check', sql`${t.status} IN ('pending', 'delivered', 'failed')`),
+  ],
 );
 
 export const settings = pgTable('settings', {

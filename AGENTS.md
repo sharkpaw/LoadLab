@@ -16,6 +16,7 @@ A self-hosted load-testing platform on top of [k6](https://github.com/grafana/k6
 | `server/src/lib/services.ts` | **All business logic** (sites, workflows, plans, runs, system). REST and MCP are thin wrappers |
 | `server/src/lib/endpoints.ts`, `lib/access.ts` | The scope every REST endpoint and MCP tool needs, and the caller of the current request (`currentAccess()`) |
 | `server/src/lib/bootstrap.ts` | First admin and first API key at startup; restarts create nothing twice |
+| `server/src/lib/webhooks.ts`, `lib/outbound.ts` | Webhook events (read from the run rows into an outbox table), signing, retries and the rule which addresses may be called |
 | `server/src/lib/auth.ts`, `lib/mailer.ts`, `cli.ts` | Better Auth setup (2FA, rate limits, reset mail), optional SMTP with log fallback, admin CLI |
 | `server/src/lib/compiler.ts` | Plan + workflows → k6 runner config (profiles → scenarios, includes, host allowlist, limits) |
 | `server/src/lib/schemas.ts` | Zod schemas for the workflow DSL and plan config, plus the DSL docs shown to users/LLMs |
@@ -56,6 +57,8 @@ BASE_URL=http://localhost:8080 TARGET_URL=http://target ADMIN_PASSWORD=… bun s
 BASE_URL=http://localhost:8080 TARGET_URL=http://target:8080 ADMIN_PASSWORD=… bun server/test/e2e/keys.ts
 # safety limits, measured at the tested server (same target, two workers)
 BASE_URL=http://localhost:8080 TARGET_URL=http://target:8080 ADMIN_PASSWORD=… bun server/test/e2e/safety.ts
+# webhooks (same target; start LoadLab with WEBHOOK_PRIVATE_HOSTS=target)
+BASE_URL=http://localhost:8080 TARGET_URL=http://target:8080 ADMIN_PASSWORD=… bun server/test/e2e/webhooks.ts
 # unattended install in its own stack
 docker build -t loadlab:test . && LOADLAB_IMAGE=loadlab:test bun server/test/e2e/install.ts
 ```
@@ -81,6 +84,7 @@ CI (`.github/workflows/ci.yml`) runs all of the above on every push and PR, then
 - MCP accepts API keys (`ll_…`) and OAuth 2.1 access tokens from `@better-auth/mcp` (verified against our JWKS with the `/mcp` audience). Keep both paths in `registerMcp`, and keep the consent screen.
 - MCP creates **drafts** only; starting a test over MCP is gated by `MCP_ALLOW_RUN` (default off). MCP may edit drafts, not active workflows/plans.
 - Safety limits of a site (`lib/safety.ts`, `k6/safety.js`) are enforced at compile time, when a worker takes the run (`refusal` in `worker.ts`) **and** while it runs (`rps` option, `requestAllowed` in `runner.js`, `leadTick` in the executor). A new way to send requests must pass all of them. Requests that bypass k6's rate limiter, such as automatic redirects, are not allowed on limited sites.
+- Webhooks only go through `postWebhook` (`lib/outbound.ts`), which refuses private addresses and pins the checked IP. Payload fields are listed one by one in `describeRun`; never add error texts, logs, traces or warnings, because they can quote responses.
 - Respect `MAX_VUS`, `MAX_RATE`, `MAX_DURATION_SEC` in `buildScenario`.
 - Never log or return secrets: API keys are stored as SHA-256 hashes; Better Auth handles passwords.
 - Public sign-up stays disabled (`/api/auth/sign-up/*` returns 403); users are added by signed-in users or the CLI.

@@ -54,6 +54,16 @@ export const ENDPOINTS: Record<string, Rule> = {
   'POST /api/runs/:id/baseline': { scope: 'manage' },
   'DELETE /api/runs/:id': { scope: 'manage' },
 
+  // addresses can contain a token of the receiver
+  'GET /api/webhooks': { scope: 'manage' },
+  'POST /api/webhooks': { scope: 'manage' },
+  'GET /api/webhooks/:id': { scope: 'manage' },
+  'PUT /api/webhooks/:id': { scope: 'manage' },
+  'DELETE /api/webhooks/:id': { scope: 'manage' },
+  'POST /api/webhooks/:id/secret': { scope: 'manage' },
+  'POST /api/webhooks/:id/test': { scope: 'manage' },
+  'GET /api/webhooks/:id/deliveries': { scope: 'manage' },
+
   'GET /api/system': { scope: 'read', allSites: true },
   'POST /api/system/cleanup': { scope: 'admin', allSites: true },
   'GET /api/settings': { scope: 'read', allSites: true },

@@ -73,6 +73,7 @@ services:
       ADMIN_PASSWORD_FILE: /run/secrets/admin_password
       BOOTSTRAP_API_KEY_FILE: /run/secrets/api_key
       BOOTSTRAP_API_KEY_SCOPE: ${BOOTSTRAP_API_KEY_SCOPE:-admin}
+      WEBHOOK_PRIVATE_HOSTS: ${WEBHOOK_PRIVATE_HOSTS:-}
       MCP_ALLOW_RUN: ${MCP_ALLOW_RUN:-false}
       MCP_ALLOW_DEBUG: ${MCP_ALLOW_DEBUG:-true}
       MCP_OAUTH: ${MCP_OAUTH:-true}

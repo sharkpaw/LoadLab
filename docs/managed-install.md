@@ -97,6 +97,45 @@ curl -X POST https://loadlab.example.com/api/tokens -H "Authorization: Bearer $A
 could do before. The migration sets this once and there is no default afterwards. Review them under Settings and
 replace them with narrower keys. `MCP_TOKEN` also has the `admin` scope. MCP clients that sign in with OAuth get `manage`.
 
+## Webhooks
+
+LoadLab can report runs to another system. Create a webhook under Settings or with a `manage` key:
+
+```json
+POST /api/webhooks
+{ "name": "Control panel", "url": "https://panel.example.com/hooks/loadlab", "events": ["run.finished", "run.failed"], "siteId": null }
+```
+
+| Event | Sent when |
+|---|---|
+| `run.started` | Load starts |
+| `run.finished` | A run completed, was stopped or was canceled (`run.status`). `run.thresholdsPassed` tells whether it met its limits. |
+| `run.failed` | A run failed |
+| `run.isolation` | A response contained the marker of another target. Sent in addition to `run.failed`. |
+| `run.regression` | A completed run is worse than the baseline **of the same plan** by the default limits of the regression gate. Sent in addition to `run.finished`. |
+
+**Content:** `id`, `event`, `createdAt` and `run` with names, ids, status, times and a summary (requests, error rate, rates, latency).
+Response bodies, log lines and error texts are never included. For a failed run, open `run.url` or read the run over the API.
+
+**Signature:** deliveries follow [Standard Webhooks](https://www.standardwebhooks.com). `webhook-signature` is `v1,` and the
+base64 HMAC-SHA256 of `{webhook-id}.{webhook-timestamp}.{body}`. The key is the base64 part of the secret after `whsec_`. The
+secret is shown once; `POST /api/webhooks/{id}/secret` creates a new one. Check the signature and the time, and compare the raw
+body, not a parsed copy.
+
+**Delivery:** answer with 2xx within 10 seconds. Anything else, redirects included, is repeated after 30 seconds, 2 and 10 minutes,
+1, 3, 6 and 12 hours. The same `webhook-id` can arrive more than once, so ignore ids that you have seen. The order is not
+guaranteed. `GET /api/webhooks/{id}/deliveries` shows the last 50, `POST /api/webhooks/{id}/test` sends a `ping`.
+
+**Allowed addresses:** the address is entered by a user, but requested by the LoadLab server, which can reach internal systems. So
+LoadLab only sends to `https` addresses whose host resolves to public IP addresses. It refuses private, loopback, link-local and
+other special ranges, in every spelling, both when the webhook is saved and before every delivery, and it connects to exactly the IP
+address it has checked.
+
+If the receiver is on a private network, the operator lists its host name in `WEBHOOK_PRIVATE_HOSTS` (comma-separated, for example
+`panel,10.0.0.5`). These hosts may be private and use `http`. Link-local addresses, where clouds keep their metadata, stay blocked.
+
+The secrets are stored encrypted with the auth secret. After changing that one, create new webhook secrets.
+
 ## Test live systems safely
 
 Every site can have safety limits. They hold for every test, whether it is started in the dashboard, over the API, over

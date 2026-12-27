@@ -210,6 +210,7 @@ Tüm değişkenler açılışta [t3-env](https://github.com/t3-oss/t3-env) ve zo
 | `BROWSER_WORKER_REPLICAS` | `0` | Tarayıcı workflow'ları için Chromium'lu worker sayısı (`worker-browser` servisi; imaj yaklaşık 1 GB daha büyük, her tarayıcılı kullanıcı yaklaşık yarım CPU çekirdeği ve 200 MB ister) |
 | `MAX_BROWSER_VUS` | `5` | Bir testin kullanabileceği en fazla tarayıcılı kullanıcı |
 | `MAX_VUS` / `MAX_RATE` / `MAX_DURATION_SEC` | 5000 / 20000 / 14400 | Güvenlik üst sınırları |
+| `WEBHOOK_PRIVATE_HOSTS` | — | Özel ağda olsa ya da HTTP kullansa da [webhook'ların](docs/managed-install.md#webhooks) ulaşabileceği hostlar (virgülle) |
 | `MCP_ALLOW_RUN` | `false` | MCP istemcilerinin test başlatabilmesi |
 | `MCP_ALLOW_DEBUG` | `true` | MCP istemcilerinin 1 iterasyonluk deneme çalıştırabilmesi |
 | `MCP_OAUTH` | `true` | MCP istemcileri için OAuth 2.1 girişi (HTTPS `PUBLIC_URL` ya da localhost gerekir) |
@@ -245,7 +246,8 @@ Proje düzeni ve kurallar için: [AGENTS.md](AGENTS.md).
 | ✅ | Coolify uyumlu compose, çok mimarili imajlar, uçtan uca testli CI |
 | ✅ | Dağıtık koşular (tek testi birden çok worker'a yaymak) |
 | ⬜ | Ön yüz metrikleri için tarayıcı seviyesinde adımlar (k6 browser) |
-| ⬜ | Eşik aşımında bildirimler (Slack / e-posta / webhook) |
+| ✅ | Koşu sonucu, sızıntı ve gerileme için imzalı webhook'lar |
+| ⬜ | Slack ya da e-posta ile bildirim |
 | ⬜ | Daha fazla dil (katkılarınızı bekliyoruz) |
 
 ## Katkı

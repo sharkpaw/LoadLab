@@ -12,6 +12,7 @@ import { WORKFLOW_DSL_DOC } from './lib/schemas.js';
 import { authorize, withAccess, type Access } from './lib/access.js';
 import { ENDPOINTS } from './lib/endpoints.js';
 import * as svc from './lib/services.js';
+import * as hooks from './lib/webhooks.js';
 
 const fanout = new Fanout();
 const allowedOrigins = new Set([config.publicUrl, ...config.extraOrigins]);
@@ -217,6 +218,16 @@ export function registerRoutes(app: FastifyInstance) {
         off().catch(() => {});
       });
     });
+
+    // --- webhooks ---
+    api.get('/api/webhooks', async () => hooks.listWebhooks());
+    api.post('/api/webhooks', async (req) => hooks.createWebhook(req.body));
+    api.get<{ Params: { id: string } }>('/api/webhooks/:id', async (req) => hooks.getWebhook(req.params.id));
+    api.put<{ Params: { id: string } }>('/api/webhooks/:id', async (req) => hooks.updateWebhook(req.params.id, req.body));
+    api.delete<{ Params: { id: string } }>('/api/webhooks/:id', async (req) => hooks.deleteWebhook(req.params.id));
+    api.post<{ Params: { id: string } }>('/api/webhooks/:id/secret', async (req) => hooks.rotateWebhookSecret(req.params.id));
+    api.post<{ Params: { id: string } }>('/api/webhooks/:id/test', async (req) => hooks.testWebhook(req.params.id));
+    api.get<{ Params: { id: string } }>('/api/webhooks/:id/deliveries', async (req) => hooks.webhookDeliveryList(req.params.id));
 
     // --- system ---
     api.get('/api/system', async () => svc.systemStatus());

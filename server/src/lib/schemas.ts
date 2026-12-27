@@ -323,6 +323,18 @@ export const SiteInputSchema = z.object({
 });
 export type SiteInput = z.infer<typeof SiteInputSchema>;
 
+export const WEBHOOK_EVENTS = ['run.started', 'run.finished', 'run.failed', 'run.isolation', 'run.regression'] as const;
+export type WebhookEvent = (typeof WEBHOOK_EVENTS)[number];
+
+export const WebhookInputSchema = z.object({
+  name: z.string().trim().min(1, 'is required').max(120),
+  url: z.string().max(2048),
+  events: z.array(z.enum(WEBHOOK_EVENTS)).min(1, 'choose at least one event').transform((e) => [...new Set(e)]),
+  /** Only runs of this site; null = every site */
+  siteId: z.uuid().nullable().optional(),
+  enabled: z.boolean().default(true),
+});
+
 export const TokenInputSchema = z.object({
   name: z.string().trim().min(1, 'is required').max(120),
   scope: z.enum(SCOPES).default('read'),

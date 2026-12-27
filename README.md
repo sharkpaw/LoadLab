@@ -68,6 +68,7 @@ Plans also get pass/fail thresholds (p95, p99, error rate, check rate), auto-sto
 - Live charts over Server-Sent Events, a per-step latency table and status codes, plus a breakdown of where users dropped out.
 - **Stop** (graceful) and **Force stop**, queue cancellation and re-run.
 - Compare any two runs, or a run against the site's baseline.
+- **Webhooks:** signed messages to another system when a test starts, ends, fails, leaks data or gets slower than the baseline.
 
 ## Screenshots
 
@@ -212,6 +213,7 @@ All variables are validated at startup with [t3-env](https://github.com/t3-oss/t
 | `BROWSER_WORKER_REPLICAS` | `0` | Workers with Chromium for browser workflows (`worker-browser` service; the image is about 1 GB larger, each browser VU needs about half a CPU core and 200 MB) |
 | `MAX_BROWSER_VUS` | `5` | Most browser VUs a test may use |
 | `MAX_VUS` / `MAX_RATE` / `MAX_DURATION_SEC` | 5000 / 20000 / 14400 | Safety caps |
+| `WEBHOOK_PRIVATE_HOSTS` | — | Hosts that [webhooks](docs/managed-install.md#webhooks) may reach although they are private or use HTTP, comma-separated |
 | `MCP_ALLOW_RUN` | `false` | Allow MCP clients to start tests |
 | `MCP_ALLOW_DEBUG` | `true` | Allow MCP clients to start 1-iteration debug runs |
 | `MCP_OAUTH` | `true` | OAuth 2.1 sign-in for MCP clients (needs an HTTPS `PUBLIC_URL` or localhost) |
@@ -247,7 +249,8 @@ Project layout and conventions: [AGENTS.md](AGENTS.md).
 | ✅ | Coolify-ready compose, multi-arch images, CI with end-to-end tests |
 | ✅ | Distributed runs (one test across several workers) |
 | ⬜ | Browser-level steps (k6 browser) for front-end metrics |
-| ⬜ | Notifications (Slack / e-mail / webhooks) on threshold failures |
+| ✅ | Signed webhooks for run results, leaks and regressions |
+| ⬜ | Notifications by Slack or e-mail |
 | ⬜ | More languages (contributions welcome) |
 
 ## Contributing

@@ -6,6 +6,7 @@ import { fmtAgo, fmtDate } from '../lib/format';
 import { msg, t } from '../lib/i18n';
 import { Alert, Badge, Button, Card, Field, Input, PageHeader, Select, useLoad, useToast } from '../components/ui';
 import type { Site } from '../components/SiteForm';
+import { WebhooksCard } from '../components/Webhooks';
 import { AccountSecurity, UsersCard } from '../components/Security';
 
 function CodeBlock({ code }: { code: string }) {
@@ -249,6 +250,8 @@ export default function SettingsPage({ me, onChange }: { me: Me; onChange: () =>
             </div>
           </div>
         </Card>
+
+        <WebhooksCard />
 
         <Card title={t('Example prompts')} className="xl:col-span-2">
           <ul className="list-disc space-y-1.5 pl-5 text-sm text-ink-2">
