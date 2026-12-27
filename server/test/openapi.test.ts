@@ -37,3 +37,11 @@ test('request bodies come from the schemas that are enforced', () => {
   expect(doc.paths['/api/agent/pair'].post.security).toEqual([]);
   expect(doc.paths['/api/agent/poll'].post.security).toEqual([{ testServerKey: [] }]);
 });
+
+test('LoadLab, the dashboard and the desktop app carry the same version', async () => {
+  const root = new URL('../../', import.meta.url);
+  const read = (file: string) => Bun.file(new URL(file, root)).text();
+  const { version } = JSON.parse(await read('server/package.json'));
+  for (const file of ['web/package.json', 'desktop/src-tauri/tauri.conf.json']) expect([file, JSON.parse(await read(file)).version]).toEqual([file, version]);
+  expect(await read('desktop/src-tauri/Cargo.toml')).toContain(`\nversion = "${version}"\n`);
+});

@@ -82,6 +82,8 @@ docker build -t loadlab:test . && LOADLAB_IMAGE=loadlab:test bun server/test/e2e
 
 CI (`.github/workflows/ci.yml`) runs all of the above on every push and PR, then boots the stack in Docker and runs the smoke test.
 
+A release is a tag `v<version>`. Set the same version in `server/`, `web/` and `desktop/` first (a test compares them) and run `bun run openapi`.
+
 ## Conventions
 
 - **Language:** code, comments, logs, API errors and docs are English. UI text is English source strings wrapped in `t('…')` (or `msg('…')` inside constant arrays, translated at render). Add the Turkish entry to `web/src/locales/tr.ts` in the same change.

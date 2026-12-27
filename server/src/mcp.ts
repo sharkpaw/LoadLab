@@ -12,6 +12,7 @@ import { MCP_TOOLS } from './lib/endpoints.js';
 import { GateSchema } from './lib/gate.js';
 import { listTestServers } from './lib/gateway.js';
 import { PROFILE_KINDS, RunOnSchema, SiteInputSchema, StartInputSchema, WORKFLOW_DSL_DOC } from './lib/schemas.js';
+import pkg from '../package.json' with { type: 'json' };
 
 const PROFILE_DOC = `
 ## Test profiles (profile.kind)
@@ -127,7 +128,7 @@ function trimRun(r: any) {
 
 export function buildMcpServer(access: Access): McpServer {
   const mcp = new McpServer(
-    { name: 'loadlab', version: '1.0.0' },
+    { name: 'loadlab', version: pkg.version },
     {
       instructions:
         'LoadLab: a k6-based load-testing platform. First read the workflow DSL and test profiles with get_guide. ' +

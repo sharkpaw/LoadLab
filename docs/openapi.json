@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "LoadLab API",
-    "version": "1.0.0",
+    "version": "0.4.0",
     "description": "Send an API key as `Authorization: Bearer ll_…`. Scopes, from least to most: `read`, `run`, `manage`, `admin`; each includes the ones before it. Objects can get new fields at any time. Guide: docs/managed-install.md",
     "license": {
       "name": "Apache-2.0",
