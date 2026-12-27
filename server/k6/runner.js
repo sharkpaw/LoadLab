@@ -386,9 +386,9 @@ function inspectResponse(res, ctx, tags, method) {
   }
 }
 
-// k6 cannot check where a redirect leads, and does not count it against its rate limit. In target runs and on
-// sites with safety limits every hop is requested here, so it stays on the allowlist and is searched for foreign
-// markers. Location comes from the server and is never rendered.
+// k6 cannot check where a redirect leads, and does not count it against its rate limit. So every hop is requested
+// here: it stays on the allowlist, keeps the site's safety limits and is searched for foreign markers. Location
+// comes from the server and is never rendered.
 function followRedirects(first, from, method, body, params, ctx, tags) {
   let res = first;
   let url = from;
@@ -458,20 +458,18 @@ function httpStep(step, ctx, flowName) {
     return false;
   }
 
-  const byHand = ctx.target || GUARD;
-  const params = { headers, tags, timeout: step.timeoutMs ? `${step.timeoutMs}ms` : CONFIG.timeout, jar: ctx.jar };
-  if (byHand || step.followRedirects === false) params.redirects = 0;
+  const params = { headers, tags, redirects: 0, timeout: step.timeoutMs ? `${step.timeoutMs}ms` : CONFIG.timeout, jar: ctx.jar };
   if (step.expectStatus && step.expectStatus.length) params.responseCallback = http.expectedStatuses(...step.expectStatus);
 
   let res = http.request(method, url, body, params);
   inspectResponse(res, ctx, tags, method);
   let blocked = false;
-  if (byHand && step.followRedirects !== false) ({ res, url, blocked } = followRedirects(res, url, method, body, params, ctx, tags));
+  if (step.followRedirects !== false) ({ res, url, blocked } = followRedirects(res, url, method, body, params, ctx, tags));
 
   let ok = !blocked && res.status !== 0 && !(res.error && res.status === 0);
   if (step.expectStatus && step.expectStatus.length) ok = ok && step.expectStatus.indexOf(res.status) !== -1;
   // a redirect left over here led nowhere (no Location, or a loop): the page was never reached
-  else ok = ok && res.status < (byHand && step.followRedirects !== false ? 300 : 400);
+  else ok = ok && res.status < (step.followRedirects !== false ? 300 : 400);
 
   const chk = runChecks(res, step, flowName);
   ok = ok && chk.ok;
@@ -521,8 +519,7 @@ function loadAssets(res, pageUrl, step, ctx, flowName) {
     for (const u of urls) inspectResponse(http.get(u, { tags, redirects: 0, jar: ctx.jar, timeout: CONFIG.timeout }), ctx, tags, 'GET');
     return;
   }
-  const params = ctx.target || GUARD ? { redirects: 0 } : {};
-  http.batch(urls.map((u) => ['GET', u, null, { ...params, tags, jar: ctx.jar, timeout: CONFIG.timeout }]));
+  http.batch(urls.map((u) => ['GET', u, null, { redirects: 0, tags, jar: ctx.jar, timeout: CONFIG.timeout }]));
 }
 
 function shouldRun(step) {

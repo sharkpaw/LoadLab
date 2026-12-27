@@ -218,12 +218,23 @@ export async function probeSite(siteId: string, urlOrPath: string, method = 'GET
   const host = new URL(url).hostname;
   if (!hostAllowed(host, siteHosts(site))) throw new HttpError(400, `${host} is not among this site's allowed hosts`);
   const started = Date.now();
-  const res = await fetch(url, {
-    method,
-    redirect: 'follow',
-    headers: { 'User-Agent': 'LoadLab/1.0 probe', ...(site.headers ?? {}) },
-    signal: AbortSignal.timeout(15000),
-  });
+  const signal = AbortSignal.timeout(15000);
+  let at = url;
+  let res: Response;
+  // every hop is checked: a redirect must not reach a host the site does not list, nor carry the site's headers there
+  for (let hop = 0; ; hop++) {
+    res = await fetch(at, { method, redirect: 'manual', headers: { 'User-Agent': 'LoadLab/1.0 probe', ...(site.headers ?? {}) }, signal });
+    const location = [301, 302, 303, 307, 308].includes(res.status) ? res.headers.get('location') : null;
+    if (!location) break;
+    await res.body?.cancel();
+    const next = URL.canParse(location, at) ? new URL(location, at) : null;
+    if (!next || !['http:', 'https:'].includes(next.protocol) || !hostAllowed(next.hostname, siteHosts(site))) {
+      throw new HttpError(400, `The page redirects to ${next?.hostname || 'an invalid address'}, which is not among this site's allowed hosts`);
+    }
+    if (hop === 9) throw new HttpError(400, 'The page redirects too many times');
+    if (res.status === 303 || (method === 'POST' && res.status < 303)) method = 'GET';
+    at = next.toString();
+  }
   const ms = Date.now() - started;
   const ct = res.headers.get('content-type') ?? '';
   const text = (await res.text()).slice(0, 2_000_000);

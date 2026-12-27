@@ -64,6 +64,21 @@ for (const [url, passes] of [['/moved', true], ['/away', false]] as const) {
   assert(passes ? flow.completed > 0 && flow.aborted === 0 : flow.completed === 0 && flow.aborted > 0, 'redirect ' + url);
 }
 
+// The same holds for a site without targets, and for the page inspector.
+{
+  const plain = await ok('POST', '/api/sites', { name: 'Redirect lab ' + Date.now(), baseUrl: TARGET + '/fast' });
+  for (const [url, passes] of [['/moved', true], ['/away', false]] as const) {
+    assert((await call('POST', '/api/sites/' + plain.id + '/probe', { path: '/fast' + url })).status === (passes ? 200 : 400), 'inspect ' + url);
+    const wf = await ok('POST', '/api/workflows', { siteId: plain.id, name: 'Plain redirect ' + url, status: 'active',
+      definition: { steps: [{ type: 'request', name: 'Open', url }] } });
+    const start = await ok('POST', '/api/workflows/' + wf.id + '/debug', { siteId: plain.id });
+    const done = await waitRun(start.id, ['completed', 'failed', 'stopped']);
+    const flow = done.summary.flows[0];
+    assert(passes ? flow.completed === 1 : flow.completed === 0, 'plain redirect ' + url);
+  }
+  await ok('DELETE', '/api/sites/' + plain.id);
+}
+
 const reference = await run('Reference', false, 1, 8);
 await ok('POST', '/api/runs/' + reference.id + '/baseline', { value: true });
 await run('Isolation drill', true, 2, 8);
