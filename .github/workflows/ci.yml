@@ -21,6 +21,13 @@ jobs:
     name: Types, unit tests & build
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
 
@@ -40,8 +47,10 @@ jobs:
         working-directory: server
         run: bun run typecheck
 
-      - name: Unit tests
+      - name: Unit and queue tests
         working-directory: server
+        env:
+          TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
         run: bun run test
 
       - name: Migrations match the Drizzle schema
