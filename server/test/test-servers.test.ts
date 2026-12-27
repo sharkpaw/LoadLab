@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { PROTOCOL } from '../src/agent/protocol';
 import { compileRun } from '../src/lib/compiler';
+import { hostOf } from '../src/lib/hosts';
 import { comparisonWarnings, differentPlaces } from '../src/lib/origin';
 import { RunOnSchema } from '../src/lib/schemas';
 import { ownScripts, pick, type TestServerState, unfit } from '../src/lib/test-servers';
@@ -91,4 +92,15 @@ test('runs from different places are told apart', () => {
   const warnings = comparisonWarnings(here, mac);
   expect(warnings).toHaveLength(2);
   expect(warnings[1]).toContain('generator of B was at its limit (Mac)');
+});
+
+describe('hosts of an address', () => {
+  test.each([
+    ['https://shop.example.com/a', 'shop.example.com'],
+    ['http://Shop.example.com:8080', 'shop.example.com'],
+    ['http://shop.example.com:80@other.example.com/', 'other.example.com'],
+    ['http://[::1]:8080/', '[::1]'],
+    ['https://{{$randomItem regions}}.example.com/x', '{{$randomitem regions}}.example.com'],
+    ['/cart', null],
+  ])('%s', (url, host) => expect(hostOf(url)).toBe(host));
 });

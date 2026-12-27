@@ -10,7 +10,8 @@ const PORT = process.env.INSTALL_PORT ?? '8098';
 const root = path.join(import.meta.dir, '../../..');
 // Docker Desktop and similar VMs only share the home directory
 const dir = mkdtempSync(path.join(process.env.INSTALL_DIR ?? os.homedir(), '.loadlab-install-test-'));
-const project = 'loadlab-install-test';
+// two installs at the same time need their own INSTALL_PROJECT and INSTALL_PORT
+const project = process.env.INSTALL_PROJECT ?? 'loadlab-install-test';
 const secrets: Record<string, string> = {};
 const put = (name: string, value: string) => {
   secrets[name] = value;

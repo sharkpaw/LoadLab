@@ -56,6 +56,23 @@ step('debug run records a step trace', async () => {
   assert(done.summary.debug?.[0]?.status === 200, 'first debug step returned 200');
 });
 
+step('redirects stay on the allowed hosts', async () => {
+  for (const [url, passes] of [['/moved', true], ['/away', false], ['/disguised', false], ['/loop', false]] as const) {
+    const probe = await call('POST', `/api/sites/${ctx.site.id}/probe`, { path: url });
+    assert(probe.status === (passes ? 200 : 400), `inspecting ${url}: ${probe.status} ${JSON.stringify(probe.data).slice(0, 200)}`);
+    const wf = await ok('POST', '/api/workflows', {
+      name: `CI redirect ${url}`,
+      siteId: ctx.site.id,
+      status: 'active',
+      definition: { steps: [{ type: 'request', name: 'Open', url }] },
+    });
+    const r = await ok('POST', `/api/workflows/${wf.id}/debug`, { siteId: ctx.site.id });
+    const done = await waitRun(r.id, ['completed', 'failed']);
+    const last = done.summary.debug?.at(-1);
+    assert(last?.ok === passes, `${url} must ${passes ? 'pass' : 'fail'}: ${JSON.stringify(last)}`);
+  }
+});
+
 step('constant load run completes with metrics', async () => {
   const plan = await ok('POST', '/api/plans', {
     name: 'CI load',

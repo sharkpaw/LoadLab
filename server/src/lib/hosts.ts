@@ -1,5 +1,6 @@
+/** The host a request really goes to: "http://shop.example:80@other.example/" is other.example. The URL may hold templates. */
 export function hostOf(url: string): string | null {
-  const m = /^https?:\/\/([^/?#:]+)/i.exec(url);
+  const m = /^https?:\/\/(?:[^/?#]*@)?(\[[^\]/?#]*\]|[^/?#:]+)/i.exec(url);
   return m ? m[1].toLowerCase() : null;
 }
 
