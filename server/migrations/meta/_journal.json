@@ -57,6 +57,13 @@
       "when": 1798372891584,
       "tag": "0007_token_scope_required",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798373502432,
+      "tag": "0008_site_safety",
+      "breakpoints": true
     }
   ]
 }

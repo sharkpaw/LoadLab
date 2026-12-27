@@ -71,6 +71,10 @@ export function t(s: string, vars?: Record<string, string | number>): string {
 export const SERVER_MESSAGES = [
   msg('Some resource samples are unavailable'),
   msg('Stopped by user'),
+  msg('Safety limit: the allowed hours ended'),
+  msg("The site's safety limits changed while this test was queued; start it again"),
+  msg('The safety limits could not be checked'),
+  msg('The site was deleted'),
   msg('Canceled while queued'),
   msg('Maximum duration exceeded'),
   msg('Worker shut down'),
@@ -91,6 +95,9 @@ export function tServer(s: string | null | undefined): string {
   if (exact) return exact;
   let m: RegExpExecArray | null;
   if ((m = /^Threshold exceeded: (.*)$/.exec(s))) return t('Threshold exceeded: {reason}', { reason: tServer(m[1]) });
+  if ((m = /^Safety limit: (error rate .*)$/.exec(s))) return t('Safety limit: {reason}', { reason: tServer(m[1]) });
+  if ((m = /^This site may only be tested (.*)$/.exec(s))) return t('This site may only be tested {hours}', { hours: m[1] });
+  if ((m = /^This test would run past the site's allowed hours \((.*)\)$/.exec(s))) return t('This test would run past the site’s allowed hours ({hours})', { hours: m[1] });
   if ((m = /^p95 (\S+) ms > (\S+) ms \(last (\d+)s\)$/.exec(s))) return t('p95 {a} ms > {b} ms (last {w}s)', { a: m[1], b: m[2], w: m[3] });
   if ((m = /^error rate (\S+)% > (\S+)% \(last (\d+)s\)$/.exec(s))) return t('error rate {a}% > {b}% (last {w}s)', { a: m[1], b: m[2], w: m[3] });
   if ((m = /^(\d+) iterations could not start \(dropped\)/.exec(s))) return t('{n} iterations could not start (dropped). The VU pool was too small for the target rate, or the system slowed down; increase maxVUs.', { n: m[1] });

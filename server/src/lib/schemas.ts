@@ -272,7 +272,45 @@ const TargetSchema = z.object({
 });
 export type Target = z.infer<typeof TargetSchema>;
 
+const timeOfDay = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'must be HH:MM');
+const HoursSchema = z
+  .strictObject({
+    timeZone: z.string().refine((tz) => {
+      try {
+        return !!new Intl.DateTimeFormat('en-US', { timeZone: tz });
+      } catch {
+        return false;
+      }
+    }, 'unknown time zone'),
+    start: timeOfDay,
+    end: timeOfDay,
+    /** 1 = Monday … 7 = Sunday; every day if left out */
+    days: z.array(z.number().int().min(1).max(7)).min(1).optional(),
+  })
+  .refine((h) => h.start !== h.end, 'start and end cannot be the same');
+export type Hours = z.infer<typeof HoursSchema>;
+
+/** Safety limits of a site. A limit that is left out uses the default (see PRODUCTION_DEFAULTS); null turns it off. */
+export const SafetySchema = z.strictObject({
+  /** Requests per second over all users and workers */
+  maxRate: z.number().int().min(1).nullable().optional(),
+  maxVus: z.number().int().min(1).nullable().optional(),
+  maxDurationSec: z.number().int().min(1).nullable().optional(),
+  hours: HoursSchema.nullable().optional(),
+  /** Only GET and HEAD, apart from allowedWrites */
+  safeMethodsOnly: z.boolean().optional(),
+  allowedWrites: z
+    .array(z.strictObject({ method: z.enum(['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']), path: z.string().max(500).regex(/^\/[^\s#\\]*$/, 'must start with /') }))
+    .max(50)
+    .optional(),
+  /** Stops a run when more than this share of the requests fails (0-1) */
+  stopErrorRate: z.number().min(0).max(1).nullable().optional(),
+});
+export type Safety = z.infer<typeof SafetySchema>;
+
 export const SiteInputSchema = z.object({
+  production: z.boolean().optional(),
+  safety: SafetySchema.optional(),
   probeUrl: z.string().url().max(2048).regex(/^https?:\/\/[a-zA-Z0-9.-]+(:\d+)?(\/[^?#\\\s]*)?(\?format=(json|prometheus))?$/).nullable().optional(),
   targets: z.array(TargetSchema).max(2000).refine((a) => new Set(a.map((x) => x.name)).size === a.length, 'duplicate target names').optional(),
   name: z.string().min(1).max(120),

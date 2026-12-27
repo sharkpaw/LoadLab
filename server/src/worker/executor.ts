@@ -11,6 +11,7 @@ import { runMetrics, runs, sites } from '../db/schema.js';
 import { createRedis, keys, redis } from '../lib/redis.js';
 import { cgroupInfo, ProcSampler } from '../lib/sysinfo.js';
 import type { RunnerConfig } from '../lib/compiler.js';
+import { effectiveSafety, errorStop, minutesOpen } from '../lib/safety.js';
 import { Aggregator, round, sliceToWire, Timeline, type AggState, type Bucket, type Slice, type StepState, type WindowStats } from './aggregator.js';
 
 export interface RunRow {
@@ -305,7 +306,7 @@ export async function executeRun(run: RunRow, workerId: string, shard = 0): Prom
     });
   });
 
-  type StopMode = 'user' | 'autostop' | 'timeout' | 'failure';
+  type StopMode = 'user' | 'autostop' | 'safety' | 'timeout' | 'failure';
   let stopReason: string | null = null;
   let stopMode: StopMode | null = null;
   let interrupted = false;
@@ -538,7 +539,10 @@ export async function executeRun(run: RunRow, workerId: string, shard = 0): Prom
     }
   };
 
-  const hardLimitMs = (cfg.meta.estDurationSec + 600) * 1000;
+  // runs queued before an upgrade have no limits in their config
+  const safety = cfg.meta.safety ?? effectiveSafety({});
+  // k6 itself ends the load after the planned time; this only catches a k6 that does not
+  const hardLimitMs = (cfg.meta.estDurationSec + (safety.maxDurationSec ? 60 : 600)) * 1000;
   if (probe) {
     agg.startMs ??= startedAt;
     probe.sample(0);
@@ -565,6 +569,11 @@ export async function executeRun(run: RunRow, workerId: string, shard = 0): Prom
   async function leadTick() {
     if (distributed) await drain();
     timeline.flush();
+
+    if (!stopMode) {
+      const reason = safety.hours && !minutesOpen(safety.hours) ? 'Safety limit: the allowed hours ended' : errorStop(safety, (s) => timeline.window(s));
+      if (reason) stop('stop', reason, 'safety');
+    }
 
     if (as.enabled && !stopMode) {
       const w = timeline.window(as.windowSec);
@@ -730,7 +739,7 @@ export async function executeRun(run: RunRow, workerId: string, shard = 0): Prom
     status = 'failed';
     summary.isolation = incident;
     stopReason = 'Isolation check failed';
-  } else if (mode === 'user') status = 'stopped';
+  } else if (mode === 'user' || mode === 'safety') status = 'stopped';
   else if (mode === 'failure') {
     status = 'failed';
     error = startError ?? stopReason;

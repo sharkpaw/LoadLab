@@ -1,5 +1,6 @@
 import { evaluateGate, GateSchema } from './gate.js';
 import crypto from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import fs from 'node:fs';
 import { CronExpressionParser } from 'cron-parser';
 import { and, asc, count, desc, eq, getTableColumns, gt, inArray, isNotNull, isNull, lt, ne, or, sql, type SQL } from 'drizzle-orm';
@@ -22,6 +23,7 @@ import {
   type WorkflowRow,
 } from './compiler.js';
 import { formatZodError, RotateInputSchema, SiteInputSchema, TokenInputSchema, type PlanConfig, type SiteInput } from './schemas.js';
+import { effectiveSafety, minutesOpen, startRefusal, type EffectiveSafety } from './safety.js';
 import { canUseSite, currentAccess, hasScope, SYSTEM, withAccess, type Access } from './access.js';
 import { HttpError } from './errors.js';
 
@@ -79,6 +81,9 @@ function withoutSecrets<T extends Pick<SiteRow, 'headers' | 'variables' | 'datas
   return { ...site, headers: hide(site.headers), variables: hide(site.variables), datasets: Object.fromEntries(Object.keys(site.datasets).map((k) => [k, []])) };
 }
 
+/** What the API shows of a site; `limits` are the safety limits in effect, defaults included. */
+const publicSite = <T extends SiteRow>(site: T) => ({ ...withoutSecrets(site), limits: effectiveSafety(site) });
+
 export async function listSites() {
   const rows = await db
     .select({
@@ -91,7 +96,7 @@ export async function listSites() {
     .from(sites)
     .where(ownSites(sites.id))
     .orderBy(asc(sites.name));
-  return rows.map(withoutSecrets);
+  return rows.map(publicSite);
 }
 
 async function siteRow(id: string): Promise<SiteRow & typeof sites.$inferSelect> {
@@ -101,7 +106,7 @@ async function siteRow(id: string): Promise<SiteRow & typeof sites.$inferSelect>
   return r;
 }
 
-export const getSite = async (id: string) => withoutSecrets(await siteRow(id));
+export const getSite = async (id: string) => publicSite(await siteRow(id));
 
 function parseSite(input: unknown): SiteInput {
   const r = SiteInputSchema.safeParse(input);
@@ -128,12 +133,14 @@ function siteValues(s: SiteInput) {
     headers: s.headers ?? {},
     variables: s.variables ?? {},
     datasets: s.datasets ?? {},
+    production: s.production ?? false,
+    safety: s.safety ?? {},
   };
 }
 
 export async function createSite(input: unknown) {
   const [r] = await db.insert(sites).values(siteValues(parseSite(input))).returning();
-  return r;
+  return publicSite(r);
 }
 
 export async function updateSite(id: string, input: unknown) {
@@ -142,12 +149,16 @@ export async function updateSite(id: string, input: unknown) {
   if (currentAccess().siteIds && siteHosts(cur).sort().join() !== siteHosts({ baseUrl: s.baseUrl, allowedHosts: s.allowedHosts ?? [] }).sort().join()) {
     throw new HttpError(403, 'This key is limited to specific sites and cannot change which hosts a site may reach');
   }
+  if (!isDeepStrictEqual(effectiveSafety(cur), effectiveSafety(s))) {
+    const live = await db.$count(runs, and(eq(runs.siteId, id), inArray(runs.status, LIVE_RUN_STATUSES)));
+    if (live) throw new HttpError(409, 'A test is running on this site; stop it before changing the safety limits');
+  }
   const [r] = await db
     .update(sites)
     .set({ ...siteValues(s), updatedAt: now() })
     .where(eq(sites.id, id))
     .returning();
-  return r;
+  return publicSite(r);
 }
 
 export async function deleteSite(id: string) {
@@ -446,12 +457,17 @@ export async function getPlan(id: string) {
   return r;
 }
 
-function validateCron(expr?: string | null) {
+function validateCron(expr: string | null | undefined, safety: EffectiveSafety) {
   if (!expr) return null;
+  let next: Date[];
   try {
-    CronExpressionParser.parse(expr);
+    next = CronExpressionParser.parse(expr).take(100).map((d) => d.toDate());
   } catch {
     throw new HttpError(400, `Invalid cron expression: ${expr}`);
+  }
+  const { hours } = safety;
+  if (hours && !next.some((d) => minutesOpen(hours, d))) {
+    throw new HttpError(400, `The schedule never falls into the site's allowed hours (${hours.start}-${hours.end} ${hours.timeZone})`);
   }
   return expr;
 }
@@ -488,7 +504,7 @@ export async function createPlan(input: PlanInput, source: string) {
       config: cfg,
       notes: input.notes ?? '',
       source,
-      schedule: source === 'mcp' ? null : validateCron(input.schedule),
+      schedule: source === 'mcp' ? null : validateCron(input.schedule, effectiveSafety(await siteRow(input.siteId))),
     })
     .returning({ id: testPlans.id });
   return getPlan(r.id);
@@ -506,7 +522,8 @@ export async function updatePlan(id: string, patch: Partial<PlanInput>, source: 
       siteId,
       config: cfg,
       notes: patch.notes ?? cur.notes,
-      schedule: source === 'mcp' ? cur.schedule : patch.schedule === undefined ? cur.schedule : validateCron(patch.schedule),
+      schedule: source === 'mcp' || patch.schedule === undefined ? cur.schedule : validateCron(patch.schedule, effectiveSafety(await siteRow(siteId))),
+      scheduleError: patch.schedule === undefined ? undefined : null,
       status: source === 'mcp' ? 'draft' : (patch.status ?? cur.status),
       updatedAt: now(),
     })
@@ -540,6 +557,8 @@ async function enqueueRun(opts: { site: SiteRow; planId: string | null; name: st
     if (e instanceof CompileError) throw new HttpError(400, 'Could not start test', e.errors);
     throw e;
   }
+  const refused = startRefusal(compiled.runner.meta.safety, compiled.runner.meta.estDurationSec);
+  if (refused) throw new HttpError(409, refused);
   const shards = compiled.runner.meta.shards;
   if (shards > 1) {
     const online = await onlineWorkers();
@@ -1056,9 +1075,13 @@ async function runScheduler() {
         if (await db.$count(runs, and(eq(runs.planId, p.id), inArray(runs.status, ACTIVE_RUN_STATUSES)))) continue;
         try {
           await startPlan(p.id, 'schedule');
+          await db.update(testPlans).set({ scheduleError: null }).where(eq(testPlans.id, p.id));
           console.log(`[scheduler] plan started: ${p.name}`);
         } catch (err) {
-          console.error(`[scheduler] ${p.name}:`, (err as Error).message);
+          const e = err as HttpError;
+          const scheduleError = [e.message, ...(Array.isArray(e.details) ? e.details : [])].join('; ').slice(0, 1000);
+          await db.update(testPlans).set({ scheduleError }).where(eq(testPlans.id, p.id));
+          console.error(`[scheduler] ${p.name}: ${scheduleError}`);
         }
       }
     } finally {

@@ -2,10 +2,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
+import { isDeepStrictEqual } from 'node:util';
 import { config, env } from './lib/config.js';
 import { and, asc, eq, gt, inArray, lte, or } from 'drizzle-orm';
 import { db, migrate, waitForDb } from './lib/db.js';
-import { runs } from './db/schema.js';
+import { runs, sites } from './db/schema.js';
+import { effectiveSafety, startRefusal } from './lib/safety.js';
 import { createRedis, keys, redis } from './lib/redis.js';
 import { startReporter } from './lib/sysinfo.js';
 import { active, executeRun, reportShardCrash, type RunRow } from './worker/executor.js';
@@ -67,6 +69,25 @@ async function claim(): Promise<RunRow | null> {
     .where(and(inArray(runs.id, next), eq(runs.status, 'queued')))
     .returning(runColumns);
   return r ?? null;
+}
+
+/** The limits may have changed, or the allowed hours may have ended, while the run waited in the queue. */
+async function refusal(run: RunRow): Promise<string | null> {
+  const [site] = await db.select({ production: sites.production, safety: sites.safety }).from(sites).where(eq(sites.id, run.siteId));
+  if (!site) return 'The site was deleted';
+  const now = effectiveSafety(site);
+  if (!isDeepStrictEqual(now, run.config.meta.safety ?? effectiveSafety({}))) return "The site's safety limits changed while this test was queued; start it again";
+  return startRefusal(now, run.config.meta.estDurationSec);
+}
+
+async function cancelRun(run: RunRow, stopReason: string) {
+  await db.update(runs).set({ status: 'canceled', finishedAt: new Date(), stopReason }).where(eq(runs.id, run.id));
+  await redis.publish(keys.live(run.id), JSON.stringify({ type: 'status', data: { status: 'canceled', done: true } }));
+  // a helper may already have taken a slot and wait for the start
+  if (run.shards > 1) {
+    await redis.set(keys.go(run.id), 'abort', 'EX', 86400);
+    await redis.publish(keys.control(run.id), 'kill');
+  }
 }
 
 /** Takes a free helper slot (shard 1..N-1) of a distributed run whose lead is waiting for workers. */
@@ -148,6 +169,18 @@ async function main() {
       continue;
     }
     if (run) {
+      try {
+        const reason = await refusal(run);
+        if (reason) {
+          console.log(`[worker] refused: ${run.id} (${reason})`);
+          await cancelRun(run, reason);
+          continue;
+        }
+      } catch (err) {
+        console.error('[worker] refused: cannot check the safety limits', (err as Error).message);
+        await cancelRun(run, 'The safety limits could not be checked').catch(() => {});
+        continue;
+      }
       await hb(run.id);
       // wake idle workers so they pick up the helper slots right away
       if (run.shards > 1) await redis.lpush(keys.queueWake, ...Array(run.shards - 1).fill(run.id)).catch(() => {});

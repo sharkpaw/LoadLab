@@ -7,10 +7,14 @@ import {
   WorkflowDefinitionSchema,
   type PlanConfig,
   type Profile,
+  type Safety,
   type Step,
   type Target,
   type WorkflowDefinition,
 } from './schemas.js';
+
+import { overridesMethod } from '../../k6/safety.js';
+import { averageRequests, checkWrites, effectiveSafety, hoursLength, type EffectiveSafety } from './safety.js';
 
 export class CompileError extends Error {
   constructor(public errors: string[]) {
@@ -20,6 +24,8 @@ export class CompileError extends Error {
 
 export interface SiteRow {
   targets?: Target[];
+  production?: boolean;
+  safety?: Safety;
   id: string;
   name: string;
   baseUrl: string;
@@ -176,10 +182,11 @@ export interface ScenarioInfo {
   estDurationSec: number;
   peakVus: number;
   arrival: boolean;
+  /** Highest number of iterations started per second (arrival-rate profiles) */
+  peakRate?: number;
 }
 
-export function buildScenario(p: Profile, gracefulStop: number): ScenarioInfo {
-  const L = config.limits;
+export function buildScenario(p: Profile, gracefulStop: number, L: Pick<typeof config.limits, 'maxVus' | 'maxRate' | 'maxDurationSec'> = config.limits): ScenarioInfo {
   const errors: string[] = [];
   const gs = `${gracefulStop}s`;
   let info: ScenarioInfo;
@@ -187,8 +194,8 @@ export function buildScenario(p: Profile, gracefulStop: number): ScenarioInfo {
   switch (p.kind) {
     case 'debug':
       info = {
-        scenario: { executor: 'shared-iterations', vus: 1, iterations: p.iterations ?? 1, maxDuration: '5m' },
-        estDurationSec: 30,
+        scenario: { executor: 'shared-iterations', vus: 1, iterations: p.iterations ?? 1, maxDuration: `${Math.min(300, L.maxDurationSec)}s` },
+        estDurationSec: Math.min(30, L.maxDurationSec),
         peakVus: 1,
         arrival: false,
       };
@@ -206,12 +213,12 @@ export function buildScenario(p: Profile, gracefulStop: number): ScenarioInfo {
       const duration = p.duration ?? 300;
       const pre = p.preAllocatedVUs ?? Math.min(L.maxVus, Math.max(10, Math.ceil(rate * 2)));
       const max = p.maxVUs ?? Math.min(L.maxVus, Math.max(pre, Math.ceil(rate * 20)));
-      if (rate > L.maxRate) errors.push(`rate can be at most ${L.maxRate}`);
       info = {
         scenario: { executor: 'constant-arrival-rate', ...rateSpec(rate), duration: `${duration}s`, preAllocatedVUs: pre, maxVUs: max, gracefulStop: gs },
         estDurationSec: duration,
         peakVus: max,
         arrival: true,
+        peakRate: rate,
       };
       break;
     }
@@ -240,7 +247,6 @@ export function buildScenario(p: Profile, gracefulStop: number): ScenarioInfo {
       const duration = p.duration ?? 600;
       const pre = p.preAllocatedVUs ?? Math.min(L.maxVus, Math.max(20, Math.ceil(startRate * 4)));
       const max = p.maxVUs ?? L.maxVus;
-      if (maxRate > L.maxRate) errors.push(`maxRate can be at most ${L.maxRate}`);
       const stages = p.stages?.length
         ? p.stages.map((s) => ({ duration: `${s.duration}s`, target: s.target }))
         : [{ duration: `${duration}s`, target: maxRate }];
@@ -249,11 +255,13 @@ export function buildScenario(p: Profile, gracefulStop: number): ScenarioInfo {
         estDurationSec: p.stages?.length ? p.stages.reduce((a, s) => a + s.duration, 0) : duration,
         peakVus: max,
         arrival: true,
+        peakRate: Math.max(startRate, ...stages.map((s) => s.target)),
       };
       break;
     }
   }
 
+  if (info.peakRate && info.peakRate > L.maxRate) errors.push(`rate can be at most ${L.maxRate} per second (requested: ${info.peakRate})`);
   if (info.peakVus > L.maxVus) errors.push(`VU count can be at most ${L.maxVus} (requested: ${info.peakVus})`);
   if (info.estDurationSec > L.maxDurationSec) errors.push(`duration can be at most ${L.maxDurationSec} s`);
   if (errors.length) throw new CompileError(errors);
@@ -284,6 +292,8 @@ export interface RunnerConfig {
   variables: Record<string, string>;
   datasets: Record<string, Record<string, unknown>[]>;
   timeout: string;
+  /** Rules that runner.js applies to every request; null if the site has none */
+  guard: Pick<EffectiveSafety, 'safeMethodsOnly' | 'allowedWrites'> | null;
   flows: { id: string; name: string; engine: Engine; weight: number; resetSession: boolean; variables: Record<string, string>; steps: Step[] }[];
   options: Record<string, unknown>;
   meta: {
@@ -293,6 +303,8 @@ export interface RunnerConfig {
     arrival: boolean;
     autoStop: PlanConfig['autoStop'];
     shards: number;
+    /** The site's limits this run was compiled with; the worker refuses it if they have changed since */
+    safety: EffectiveSafety;
     /** VUs running browser workflows (0 = none); such runs need a worker with Chromium */
     browserVus: number;
   };
@@ -303,6 +315,9 @@ export async function compileRun(site: SiteRow, planInput: unknown, load: Workfl
   const errors: string[] = [];
   const allowed = siteHosts(site);
   const flows: RunnerConfig['flows'] = [];
+  const safety = effectiveSafety(site);
+  const bases = [site.baseUrl, ...(site.targets ?? []).map((t) => t.baseUrl)];
+  if (safety.safeMethodsOnly && overridesMethod(site.headers)) errors.push('Site headers that replace the request method are not allowed on this site');
 
   for (const f of plan.flows) {
     if (f.weight <= 0) continue;
@@ -317,6 +332,7 @@ export async function compileRun(site: SiteRow, planInput: unknown, load: Workfl
       const engine = def.engine ?? 'http';
       checkStaticHosts(steps, allowed, errors, `${wf.name}.`);
       checkEngine(steps, engine, errors, `${wf.name}.`);
+      checkWrites(steps, safety, bases, errors, `${wf.name}.`);
       flows.push({ id: wf.id, name: wf.name, engine, weight: f.weight, resetSession: def.resetSession ?? true, variables: def.variables ?? {}, steps });
     } catch (e) {
       if (e instanceof CompileError) errors.push(...e.errors.map((x) => `${wf.name}: ${x}`));
@@ -327,7 +343,11 @@ export async function compileRun(site: SiteRow, planInput: unknown, load: Workfl
 
   let sc: ScenarioInfo | null = null;
   try {
-    sc = buildScenario(plan.profile, plan.options.gracefulStopSec ?? 10);
+    sc = buildScenario(plan.profile, plan.options.gracefulStopSec ?? 10, {
+      maxVus: Math.min(config.limits.maxVus, safety.maxVus ?? Infinity),
+      maxRate: Math.min(config.limits.maxRate, safety.maxRate ?? Infinity),
+      maxDurationSec: Math.min(config.limits.maxDurationSec, safety.maxDurationSec ?? Infinity),
+    });
   } catch (e) {
     if (e instanceof CompileError) errors.push(...e.errors);
     else throw e;
@@ -369,6 +389,18 @@ export async function compileRun(site: SiteRow, planInput: unknown, load: Workfl
     errors.push(`browser VUs can be at most ${config.limits.maxBrowserVus} (requested: ${browserVus}); each one runs a Chromium page`);
   }
 
+  if (sc && safety.maxRate) {
+    if (shards > safety.maxRate) errors.push(`workers (${shards}) cannot exceed this site's limit of ${safety.maxRate} requests/s`);
+    const weight = flows.reduce((a, f) => a + f.weight, 0);
+    const perIteration = weight ? flows.reduce((a, f) => a + f.weight * averageRequests(f.steps), 0) / weight : 0;
+    const wanted = Math.round((sc.peakRate ?? 0) * perIteration * 10) / 10;
+    if (wanted > safety.maxRate) errors.push(`this plan sends about ${wanted} requests/s; this site allows ${safety.maxRate}`);
+  }
+  if (sc && safety.hours && sc.estDurationSec > hoursLength(safety.hours) * 60) errors.push(`this test is longer than the site's allowed hours (${safety.hours.start}-${safety.hours.end})`);
+  // Chromium sends requests on its own, so neither the rate nor the method can be guaranteed
+  if (browserVus && (safety.maxRate || safety.safeMethodsOnly)) errors.push('browser workflows cannot run on a site with a request rate or method limit');
+  if (sc && mixed && safety.maxVus && sc.peakVus + browserVus > safety.maxVus) errors.push(`VU count can be at most ${safety.maxVus} (requested: ${sc.peakVus + browserVus})`);
+
   if (plan.profile.kind === 'breakpoint') {
     if (!plan.autoStop.p95Ms && !plan.autoStop.errorRate) {
       errors.push('a breakpoint test requires an auto-stop threshold (p95 ms or error rate)');
@@ -395,6 +427,8 @@ export async function compileRun(site: SiteRow, planInput: unknown, load: Workfl
     noVUConnectionReuse: false,
     setupTimeout: '30s',
     teardownTimeout: '30s',
+    // k6 applies this per process, before every request it sends; each worker gets an equal share
+    ...(safety.maxRate ? { rps: Math.floor(safety.maxRate / shards) } : {}),
   };
 
   return {
@@ -408,9 +442,10 @@ export async function compileRun(site: SiteRow, planInput: unknown, load: Workfl
       variables: site.variables ?? {},
       datasets: site.datasets ?? {},
       timeout: `${plan.options.httpTimeoutSec ?? 30}s`,
+      guard: safety.maxRate || safety.safeMethodsOnly ? { safeMethodsOnly: safety.safeMethodsOnly, allowedWrites: safety.allowedWrites } : null,
       flows,
       options,
-      meta: { kind: plan.profile.kind, estDurationSec: sc.estDurationSec, peakVus: sc.peakVus, arrival: sc.arrival, autoStop: plan.autoStop, shards, browserVus },
+      meta: { kind: plan.profile.kind, estDurationSec: sc.estDurationSec, peakVus: sc.peakVus, arrival: sc.arrival, autoStop: plan.autoStop, shards, browserVus, safety },
     },
   };
 }

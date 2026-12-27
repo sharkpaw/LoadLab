@@ -4,7 +4,7 @@ import { Globe, Plus } from 'lucide-react';
 import { api } from '../lib/api';
 import { fmtAgo } from '../lib/format';
 import { t } from '../lib/i18n';
-import { Button, Empty, Loading, Modal, PageHeader, useLoad } from '../components/ui';
+import { Badge, Button, Empty, Loading, Modal, PageHeader, useLoad } from '../components/ui';
 import { SiteForm, type Site } from '../components/SiteForm';
 
 export default function SitesPage() {
@@ -38,6 +38,7 @@ export default function SitesPage() {
               <div className="flex items-center gap-2">
                 <Globe className="size-4 text-accent" />
                 <div className="truncate font-medium">{s.name}</div>
+                {s.production && <Badge tone="warn">{t('live system')}</Badge>}
               </div>
               <div className="mt-1 truncate font-mono text-xs text-ink-3">{s.baseUrl}</div>
               <div className="mt-3 flex gap-4 text-xs text-ink-2">

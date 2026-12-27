@@ -5,7 +5,7 @@ import { sql } from 'drizzle-orm';
 import { bigint, bigserial, boolean, check, index, integer, jsonb, pgTable, primaryKey, real, text, timestamp, uuid } from 'drizzle-orm/pg-core';
 import type { Reading } from '../worker/probe.js';
 import type { RunnerConfig } from '../lib/compiler.js';
-import type { PlanConfig, Target, WorkflowDefinition } from '../lib/schemas.js';
+import type { PlanConfig, Safety, Target, WorkflowDefinition } from '../lib/schemas.js';
 import { SCOPES } from '../lib/access.js';
 
 const createdAt = () => timestamp({ withTimezone: true }).notNull().defaultNow();
@@ -26,6 +26,10 @@ export const sites = pgTable('sites', {
   probeUrl: text(),
   targets: jsonb().$type<Target[]>().notNull().default([]),
   datasets: jsonb().$type<Record<string, Record<string, unknown>[]>>().notNull().default({}),
+  /** A live system: gets the safety defaults */
+  production: boolean().notNull().default(false),
+  /** Only the limits that were set explicitly; see effectiveSafety() */
+  safety: jsonb().$type<Safety>().notNull().default({}),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 });
@@ -77,6 +81,8 @@ export const testPlans = pgTable(
     source: text().notNull().default('panel'),
     schedule: text(),
     lastScheduledAt: timestamp({ withTimezone: true }),
+    /** Why the last scheduled start was refused */
+    scheduleError: text(),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

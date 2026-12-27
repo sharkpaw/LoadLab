@@ -96,3 +96,46 @@ curl -X POST https://loadlab.example.com/api/tokens -H "Authorization: Bearer $A
 **Upgrading:** keys created before scopes existed become `admin` for all sites without an expiry date, which is what they
 could do before. The migration sets this once and there is no default afterwards. Review them under Settings and
 replace them with narrower keys. `MCP_TOKEN` also has the `admin` scope. MCP clients that sign in with OAuth get `manage`.
+
+## Test live systems safely
+
+Every site can have safety limits. They hold for every test, whether it is started in the dashboard, over the API, over
+MCP or on a schedule. Only keys with the `manage` scope can change them.
+
+Mark a live system with `production`. Limits that you don't set then use safe defaults:
+
+```json
+PUT /api/sites/{id}
+{
+  "production": true,
+  "safety": {
+    "maxRate": 5,
+    "hours": { "timeZone": "Europe/Berlin", "start": "01:00", "end": "05:00", "days": [1, 2, 3, 4, 5] },
+    "allowedWrites": [{ "method": "POST", "path": "/login" }]
+  }
+}
+```
+
+| Field | Production default | Checked before a test starts | Enforced while it runs |
+|---|---|---|---|
+| `maxRate` (requests/s) | 10 | Arrival rate × average requests per iteration | k6 waits before each request; workers share the limit |
+| `maxVus` | 10 | Highest number of users in the profile | The k6 scenario cannot start more |
+| `maxDurationSec` | 600 | Planned duration | k6 ends the load on time. The worker stops a k6 that runs over by a minute. |
+| `safeMethodsOnly` | `true` | Every step, including shared modules | Every request with its final address, and every redirect |
+| `stopErrorRate` (0-1) | 0.05 | | Stops the run when more requests fail within 10 seconds (within a minute on slow tests), from 5 requests on |
+| `hours` | none | The whole test must fit into the hours | Stops the run when the hours end |
+
+- `safety` is replaced as a whole. A field that is left out uses the default, `null` turns that limit off. `limits` in the
+  answer shows what is in effect.
+- LoadLab cannot know the quiet hours of a system, so `hours` has no default. Set them for live systems. `days` are the
+  days on which the hours start (1 = Monday).
+- `allowedWrites` are exceptions to `safeMethodsOnly`. Method and path have to match completely, including the query string.
+  `*` stands for one part of the path (`/*/login`). Paths with `..`, `//` or encoded slashes never match. A `GET` address that
+  changes data cannot be detected; leave such addresses out of your workflows.
+- The rate counts requests that LoadLab sends. Within a single second there can be one more per worker. The resource probe
+  adds one request per second to its own endpoint.
+- Browser workflows cannot run while `maxRate` or `safeMethodsOnly` is set, because Chromium sends requests on its own.
+- A refused start answers 400 (plan over a limit) or 409 (outside the hours). A refused schedule shows its reason in
+  `scheduleError` of the plan.
+- Limits cannot change while a test runs on the site (409). If they change while a test is queued, it is canceled.
+- Limits belong to a site entry, not to a host. If two sites point at the same host, give both the limits.

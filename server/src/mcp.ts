@@ -152,7 +152,7 @@ export function buildMcpServer(access: Access): McpServer {
 
   server.registerTool(
     'get_site',
-    { title: 'Site details', description: 'Site details: baseUrl, allowed hosts, variables, datasets.', inputSchema: { siteId: z.string() }, annotations: { readOnlyHint: true } },
+    { title: 'Site details', description: 'Site details: baseUrl, allowed hosts, variables, datasets and the safety limits every test must keep to (limits).', inputSchema: { siteId: z.string() }, annotations: { readOnlyHint: true } },
     wrap(async ({ siteId }) => svc.getSite(siteId)),
   );
 
@@ -165,6 +165,8 @@ export function buildMcpServer(access: Access): McpServer {
         name: z.string(),
         baseUrl: z.string().describe('https://example.com'),
         targets: SiteInputSchema.shape.targets,
+        production: SiteInputSchema.shape.production.describe('true for a live system: tests are read-only, slow and short unless the user changes the limits'),
+        safety: SiteInputSchema.shape.safety,
         probeUrl: SiteInputSchema.shape.probeUrl,
         description: z.string().optional(),
         allowedHosts: z.array(z.string()).optional().describe('additional allowed hosts, e.g. api.example.com or *.example.com'),

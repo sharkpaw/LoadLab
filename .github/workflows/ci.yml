@@ -21,6 +21,13 @@ jobs:
     name: Types, unit tests & build
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
 
@@ -40,8 +47,10 @@ jobs:
         working-directory: server
         run: bun run typecheck
 
-      - name: Unit tests
+      - name: Unit and migration tests
         working-directory: server
+        env:
+          TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
         run: bun run test
 
       - name: Migrations match the Drizzle schema
@@ -56,7 +65,7 @@ jobs:
           fi
 
       - name: k6 runner syntax
-        run: node --check server/k6/runner.js
+        run: node --check server/k6/runner.js && node --check server/k6/safety.js
 
       - name: Translations are complete
         working-directory: web
@@ -127,6 +136,14 @@ jobs:
           TARGET_URL: http://target-api:8080
           ADMIN_PASSWORD: ${{ env.SERVICE_PASSWORD_ADMIN }}
         run: bun test/e2e/keys.ts
+
+      - name: Safety limits
+        working-directory: server
+        env:
+          BASE_URL: http://localhost:8080
+          TARGET_URL: http://target-api:8080
+          ADMIN_PASSWORD: ${{ env.SERVICE_PASSWORD_ADMIN }}
+        run: bun test/e2e/safety.ts
 
       - name: Unattended install
         env:

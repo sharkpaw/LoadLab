@@ -9,6 +9,7 @@ Please **do not** open a public issue. Use GitHub's [private vulnerability repor
 LoadLab generates real traffic. It is meant to be run by the owners of the target systems:
 
 - Tests can only reach the hosts registered for a site (enforced at compile time and inside k6).
+- Sites marked as live get read-only, slow and short tests by default (`docs/managed-install.md`).
 - Load is capped by `MAX_VUS`, `MAX_RATE` and `MAX_DURATION_SEC`.
 - MCP clients can only create drafts unless `MCP_ALLOW_RUN=true`.
 

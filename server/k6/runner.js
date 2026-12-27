@@ -7,6 +7,7 @@ import { parseHTML } from 'k6/html';
 import { Counter, Trend } from 'k6/metrics';
 import exec from 'k6/execution';
 import { browser } from 'k6/browser';
+import { isWrite, overridesMethod, writeAllowed } from './safety.js';
 
 const CONFIG = JSON.parse(open(__ENV.RUNNER_CONFIG));
 
@@ -148,6 +149,14 @@ function hostAllowed(url) {
   const h = hostOf(url);
   if (!h) return false;
   return ALLOWED.some((a) => a === h || (a.startsWith('*.') && (h.endsWith(a.slice(1)) || h === a.slice(2))));
+}
+
+// The site's safety limits (null = none). The compiler has checked the plan; this also covers templates and redirects.
+const GUARD = CONFIG.guard;
+function requestAllowed(method, url, headers) {
+  if (!hostAllowed(url)) return false;
+  if (!GUARD || !GUARD.safeMethodsOnly) return true;
+  return !overridesMethod(headers) && (!isWrite(method) || writeAllowed(method, url, GUARD.allowedWrites));
 }
 
 // Each VU has its own runtime. Spread consecutive global IDs across the weighted range.
@@ -377,8 +386,9 @@ function inspectResponse(res, ctx, tags, method) {
   }
 }
 
-// k6 cannot check where a redirect leads. In target runs every hop is requested here, so it stays on the
-// allowlist and is searched for foreign markers. Location comes from the server and is never rendered.
+// k6 cannot check where a redirect leads, and does not count it against its rate limit. In target runs and on
+// sites with safety limits every hop is requested here, so it stays on the allowlist and is searched for foreign
+// markers. Location comes from the server and is never rendered.
 function followRedirects(first, from, method, body, params, ctx, tags) {
   let res = first;
   let url = from;
@@ -388,8 +398,12 @@ function followRedirects(first, from, method, body, params, ctx, tags) {
       console.warn(`blocked redirect to disallowed host: ${hostOf(next) || 'invalid URL'}`);
       return { res, url, blocked: true };
     }
-    const headers = {};
     const keepBody = res.status === 307 || res.status === 308;
+    if (!requestAllowed(keepBody ? method : 'GET', next, params.headers)) {
+      console.warn(`blocked ${method} redirect: not allowed by the site's safety limits`);
+      return { res, url, blocked: true };
+    }
+    const headers = {};
     for (const k of Object.keys(params.headers)) {
       const name = k.toLowerCase();
       if (!keepBody && name.startsWith('content-')) continue;
@@ -438,19 +452,26 @@ function httpStep(step, ctx, flowName) {
     }
   }
 
+  if (!requestAllowed(method, url, headers)) {
+    debugLog({ flow: flowName, step: step.name, method, url, ok: false, error: 'not allowed by the safety limits of this site' });
+    console.warn(`blocked ${method} request in "${step.name}": not allowed by the site's safety limits`);
+    return false;
+  }
+
+  const byHand = ctx.target || GUARD;
   const params = { headers, tags, timeout: step.timeoutMs ? `${step.timeoutMs}ms` : CONFIG.timeout, jar: ctx.jar };
-  if (ctx.target || step.followRedirects === false) params.redirects = 0;
+  if (byHand || step.followRedirects === false) params.redirects = 0;
   if (step.expectStatus && step.expectStatus.length) params.responseCallback = http.expectedStatuses(...step.expectStatus);
 
   let res = http.request(method, url, body, params);
   inspectResponse(res, ctx, tags, method);
   let blocked = false;
-  if (ctx.target && step.followRedirects !== false) ({ res, url, blocked } = followRedirects(res, url, method, body, params, ctx, tags));
+  if (byHand && step.followRedirects !== false) ({ res, url, blocked } = followRedirects(res, url, method, body, params, ctx, tags));
 
   let ok = !blocked && res.status !== 0 && !(res.error && res.status === 0);
   if (step.expectStatus && step.expectStatus.length) ok = ok && step.expectStatus.indexOf(res.status) !== -1;
   // a redirect left over here led nowhere (no Location, or a loop): the page was never reached
-  else ok = ok && res.status < (ctx.target && step.followRedirects !== false ? 300 : 400);
+  else ok = ok && res.status < (byHand && step.followRedirects !== false ? 300 : 400);
 
   const chk = runChecks(res, step, flowName);
   ok = ok && chk.ok;
@@ -500,7 +521,7 @@ function loadAssets(res, pageUrl, step, ctx, flowName) {
     for (const u of urls) inspectResponse(http.get(u, { tags, redirects: 0, jar: ctx.jar, timeout: CONFIG.timeout }), ctx, tags, 'GET');
     return;
   }
-  const params = ctx.target ? { redirects: 0 } : {};
+  const params = ctx.target || GUARD ? { redirects: 0 } : {};
   http.batch(urls.map((u) => ['GET', u, null, { ...params, tags, jar: ctx.jar, timeout: CONFIG.timeout }]));
 }
 

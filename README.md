@@ -175,6 +175,7 @@ Example prompts:
 - **Forgot password:** reset links are valid for 30 minutes and work only once, and resetting signs out every session and sends a "password changed" notice. The form never reveals whether an e-mail exists. Without SMTP, the link is printed to the API log for an administrator.
 - **Hardening:** public sign-up is disabled, and sign-in, 2FA and password-reset attempts are rate-limited in Redis. State-changing requests get an origin check, and deleting a user revokes their cached sessions too. CSP, HSTS (on HTTPS) and `X-Frame-Options` are set.
 - **Target safety:** tests can only reach the site's base URL host and its `allowedHosts`. This is enforced both when a plan is compiled and inside k6 at runtime. VUs, rate and duration are capped by `MAX_VUS`, `MAX_RATE` and `MAX_DURATION_SEC`.
+- **Live systems:** mark a site as live and its tests are slow, short and read-only by default, stop by themselves when requests fail, and can be limited to quiet hours. See [Test live systems safely](docs/managed-install.md#test-live-systems-safely).
 - **MCP access:** OAuth 2.1 with PKCE, explicit consent and tokens bound to the `/mcp` resource, or revocable API keys stored only as SHA-256 hashes.
 - **API keys** have a scope (`read`, `run`, `manage`, `admin`) and can be limited to sites and expire. See [Run LoadLab from another system](docs/managed-install.md).
 

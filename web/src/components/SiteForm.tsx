@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { api, errorText } from '../lib/api';
 import { t } from '../lib/i18n';
-import { Alert, Button, Field, Input, KeyValueEditor, NumberInput, Textarea, useToast } from './ui';
+import { SafetyEditor, type Safety } from './SafetyEditor';
+import { Alert, Button, Field, Input, KeyValueEditor, NumberInput, Textarea, Toggle, useToast } from './ui';
 
 export interface Site {
   id: string;
@@ -14,6 +15,10 @@ export interface Site {
   datasets: Record<string, Record<string, unknown>[]>;
   probeUrl?: string | null;
   targets?: { name: string; baseUrl: string; tag: string; marker?: string; weight: number; variables: Record<string, string> }[];
+  production?: boolean;
+  /** Safety limits in effect, defaults included */
+  limits?: Safety;
+  safety?: Safety;
   workflowCount?: number;
   runCount?: number;
   lastRunAt?: string | null;
@@ -30,6 +35,8 @@ export function SiteForm({ site, onSaved, compact }: { site?: Site; onSaved: (s:
   const [probeUrl, setProbeUrl] = useState(site?.probeUrl ?? '');
   const [targets, setTargets] = useState(JSON.stringify(site?.targets ?? [], null, 2));
   const [datasets, setDatasets] = useState(JSON.stringify(site?.datasets ?? {}, null, 2));
+  const [production, setProduction] = useState(site?.production ?? false);
+  const [safety, setSafety] = useState<Safety>(site?.safety ?? {});
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -60,6 +67,8 @@ export function SiteForm({ site, onSaved, compact }: { site?: Site; onSaved: (s:
       datasets: ds,
       targets: rows,
       probeUrl: probeUrl.trim() || null,
+      production,
+      safety,
     };
     setBusy(true);
     try {
@@ -87,8 +96,14 @@ export function SiteForm({ site, onSaved, compact }: { site?: Site; onSaved: (s:
       <Field label={t('Extra allowed hosts')} hint={t('Tests can only send requests to the base URL host and this list. E.g. api.example.com, *.cdn.example.com')}>
         <Input value={hosts} onChange={(e) => setHosts(e.target.value)} placeholder="api.example.com, cdn.example.com" />
       </Field>
-      {!compact && (
+      {compact ? (
+        <div>
+          <Toggle checked={production} onChange={setProduction} label={t('This is a live system')} />
+          <p className="mt-1 text-[11px] text-ink-3">{t('Tests on a live system are slow, short and read-only until you change its limits in the site settings.')}</p>
+        </div>
+      ) : (
         <>
+          <SafetyEditor production={production} value={safety} onProduction={setProduction} onChange={setSafety} />
           <Field label={t('Resource probe URL')} hint={t('Optional JSON or Prometheus endpoint on an allowed host. Keep credentials in worker secrets.')}>
             <Input type="url" value={probeUrl} onChange={(e) => setProbeUrl(e.target.value)} placeholder="https://example.com/metrics" />
           </Field>
