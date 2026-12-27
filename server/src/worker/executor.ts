@@ -38,7 +38,18 @@ export interface ActiveRun {
 export let active: ActiveRun | null = null;
 
 /** What one worker reports about its own k6 process. Helpers send it to the lead worker. */
+interface Isolation {
+  target: string;
+  foreign: string;
+  flow: string;
+  step: string;
+  method: string;
+  vu: number;
+  iteration: number;
+}
+
 interface ShardResult {
+  isolation?: Isolation;
   shard: number;
   workerId: string;
   exitCode: number | null;
@@ -332,6 +343,14 @@ export async function executeRun(run: RunRow, workerId: string, shard = 0): Prom
   child.stdout!.setEncoding('utf8');
   child.stdout!.on('data', (d: string) => d.split('\n').filter(Boolean).forEach((l) => pushLog(l)));
 
+  let isolation: Isolation | undefined;
+  const alarm = (event: Isolation) => {
+    if (isolation) return;
+    isolation = event;
+    publish(run.id, 'isolation', event);
+    if (distributed) redis.publish(keys.control(run.id), 'kill').catch(() => {});
+  };
+
   // stderr: JSON log lines; debug traces are separated out
   let errCarry = '';
   child.stderr!.setEncoding('utf8');
@@ -344,6 +363,10 @@ export async function executeRun(run: RunRow, workerId: string, shard = 0): Prom
       try {
         const j = JSON.parse(l);
         const msg = String(j.msg ?? '');
+        if (msg.startsWith('__LLISOLATION__')) {
+          alarm(JSON.parse(msg.slice('__LLISOLATION__'.length)));
+          continue;
+        }
         if (msg.startsWith('__LLDBG__')) {
           if (debug.length < 500) {
             const entry = JSON.parse(msg.slice(9));
@@ -589,6 +612,7 @@ export async function executeRun(run: RunRow, workerId: string, shard = 0): Prom
   const failed = (stopMode === 'failure' && !lead) || (!stopMode && exitCode !== 0 && exitCode !== 99);
   const cores = cgroupInfo()?.cpuLimitCores ?? os.cpus().length;
   const own: ShardResult = {
+    isolation,
     shard,
     workerId,
     exitCode,
@@ -701,7 +725,12 @@ export async function executeRun(run: RunRow, workerId: string, shard = 0): Prom
   let status: 'completed' | 'stopped' | 'failed';
   let error: string | null = null;
   const mode = stopMode as StopMode | null;
-  if (mode === 'user') status = 'stopped';
+  const incident = all.find((r) => r.isolation)?.isolation;
+  if (incident) {
+    status = 'failed';
+    summary.isolation = incident;
+    stopReason = 'Isolation check failed';
+  } else if (mode === 'user') status = 'stopped';
   else if (mode === 'failure') {
     status = 'failed';
     error = startError ?? stopReason;
@@ -712,7 +741,7 @@ export async function executeRun(run: RunRow, workerId: string, shard = 0): Prom
       .map((r) => (distributed ? `Worker ${r.workerId}: ${r.error}` : r.error))
       .join('\n');
   } else status = 'completed';
-  const thresholdsPassed = summary.thresholds.length ? summary.thresholds.every((t: { ok: boolean }) => t.ok) : null;
+  const thresholdsPassed = incident ? false : summary.thresholds.length ? summary.thresholds.every((t: { ok: boolean }) => t.ok) : null;
 
   let allLogs = logs.join('\n');
   for (const r of all.slice(1)) allLogs += `\n\n--- worker ${r.shard + 1}/${n}: ${r.workerId} ---\n${r.logs.join('\n')}`;

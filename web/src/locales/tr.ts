@@ -1,6 +1,10 @@
 // Turkish UI strings. Keys are the English source strings passed to t()/msg().
 // Run `bun run i18n:check` after adding UI text.
 export const tr: Record<string, string> = {
+  'Isolation check failed': 'Veri sızıntısı saptandı',
+  'Target {target} returned a marker belonging to {foreign}.': '{target} hedefinin yanıtında {foreign} hedefine ait işaret bulundu.',
+  'Iteration': 'Yineleme',
+  'Optional isolation check: give every target a unique marker. A foreign marker in an HTTP response stops the run.': 'İsteğe bağlı sızıntı kontrolü için her hedefe benzersiz bir “marker” girin. HTTP yanıtında başka bir hedefin işareti bulunursa koşu durur.',
   'Some resource samples are unavailable': 'Bazı kaynak ölçümleri alınamadı',
   'Target CPU (cores)': 'Hedef işlemcisi (çekirdek)',
   'Target memory': 'Hedef belleği',

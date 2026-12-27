@@ -344,6 +344,11 @@ function runChecks(res, step, flowName) {
 
 function debugLog(entry) {
   if (!CONFIG.debug) return;
+  if (assigned && assigned.marker) {
+    delete entry.bodyPreview;
+    delete entry.extracted;
+    delete entry.url;
+  }
   console.log('__LLDBG__' + JSON.stringify(entry));
 }
 
@@ -355,6 +360,19 @@ function truncate(v, n) {
 // ---------------------------------------------------------------------------
 // step executors
 // ---------------------------------------------------------------------------
+
+function inspectResponse(res, ctx, tags, method) {
+  if (!ctx.target || !ctx.target.marker || !res.body) return;
+  for (const other of CONFIG.targets) {
+    if (other === ctx.target || !res.body.includes(other.marker)) continue;
+    // Abort before checks, extraction or debug previews can copy any of the response.
+    console.error('__LLISOLATION__' + JSON.stringify({
+      target: ctx.target.name, foreign: other.name, flow: tags.flow, step: tags.step, method,
+      vu: exec.vu.idInTest, iteration: exec.vu.iterationInScenario,
+    }));
+    exec.test.abort('Isolation check failed');
+  }
+}
 
 function httpStep(step, ctx, flowName) {
   const isPage = step.type === 'page';
@@ -391,6 +409,7 @@ function httpStep(step, ctx, flowName) {
   if (step.expectStatus && step.expectStatus.length) params.responseCallback = http.expectedStatuses(...step.expectStatus);
 
   const res = http.request(method, url, body, params);
+  inspectResponse(res, ctx, tags, method);
 
   let ok = res.status !== 0 && !(res.error && res.status === 0);
   if (step.expectStatus && step.expectStatus.length) ok = ok && step.expectStatus.indexOf(res.status) !== -1;
@@ -440,6 +459,10 @@ function loadAssets(res, pageUrl, step, ctx, flowName) {
   }
   if (!urls.length) return;
   const tags = { ...targetTags(ctx), flow: flowName, step: `${step.name} (assets)`, name: `${step.name} (assets)` };
+  if (ctx.target && ctx.target.marker) {
+    for (const u of urls) inspectResponse(http.get(u, { tags, redirects: 0, jar: ctx.jar, timeout: CONFIG.timeout }), ctx, tags, 'GET');
+    return;
+  }
   http.batch(urls.map((u) => ['GET', u, null, { tags, redirects: 0, jar: ctx.jar, timeout: CONFIG.timeout }]));
 }
 

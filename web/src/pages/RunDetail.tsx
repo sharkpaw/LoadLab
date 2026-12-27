@@ -38,6 +38,7 @@ export default function RunDetailPage() {
   const [steps, setSteps] = useState<any[]>([]);
   const [logs, setLogs] = useState<string[]>([]);
   const [debug, setDebug] = useState<DebugEntry[]>([]);
+  const [incident, setIncident] = useState<any>(null);
   const [breach, setBreach] = useState<any>(null);
   const [workers, setWorkers] = useState<{ total: number; claimed: number; ready: number } | null>(null);
   const seen = useRef(new Set<number>());
@@ -64,6 +65,8 @@ export default function RunDetailPage() {
     setLogs([]);
     setDebug([]);
     setBreach(null);
+    setIncident(null);
+    setSteps([]);
     let es: EventSource | null = null;
     let cancelled = false;
     (async () => {
@@ -83,6 +86,7 @@ export default function RunDetailPage() {
           else if (ev.type === 'steps') setSteps(ev.data);
           else if (ev.type === 'log') setLogs((l) => [...l.slice(-100), ev.data]);
           else if (ev.type === 'debug') setDebug((d) => [...d, ev.data]);
+          else if (ev.type === 'isolation') setIncident(ev.data);
           else if (ev.type === 'breach') setBreach(ev.data);
           else if (ev.type === 'status') {
             setRun((x: any) => ({ ...x, status: ev.data.status, stopReason: ev.data.stopReason ?? x.stopReason }));
@@ -126,6 +130,7 @@ export default function RunDetailPage() {
   if (!run) return <Loading />;
 
   const s = run.summary;
+  const leak = s?.isolation ?? incident;
   const meta = run.meta ?? {};
   const plan = run.plan ?? {};
   const elapsed = run.startedAt ? ((run.finishedAt ? Date.parse(run.finishedAt) : Date.now()) - Date.parse(run.startedAt)) / 1000 : 0;
@@ -224,6 +229,13 @@ export default function RunDetailPage() {
         }
       />
 
+      {leak && (
+        <section role="alert" className="mb-4 rounded-lg border-2 border-bad bg-bad/10 p-5 text-bad">
+          <h2 className="flex items-center gap-2 text-xl font-semibold"><OctagonX />{t('Isolation check failed')}</h2>
+          <p className="my-2 break-words">{t('Target {target} returned a marker belonging to {foreign}.', leak)}</p>
+          <div className="break-words font-mono text-sm">{leak.method} · {leak.flow} → {leak.step} · VU {leak.vu} · {t('Iteration')} {leak.iteration + 1}</div>
+        </section>
+      )}
       {live && (
         <div className="mb-4">
           <div className="mb-1 flex justify-between text-xs text-ink-3">

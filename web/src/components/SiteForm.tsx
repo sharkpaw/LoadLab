@@ -13,7 +13,7 @@ export interface Site {
   variables: Record<string, string>;
   datasets: Record<string, Record<string, unknown>[]>;
   probeUrl?: string | null;
-  targets?: { name: string; baseUrl: string; tag: string; weight: number; variables: Record<string, string> }[];
+  targets?: { name: string; baseUrl: string; tag: string; marker?: string; weight: number; variables: Record<string, string> }[];
   workflowCount?: number;
   runCount?: number;
   lastRunAt?: string | null;
@@ -94,6 +94,7 @@ export function SiteForm({ site, onSaved, compact }: { site?: Site; onSaved: (s:
           </Field>
           <Field label={t('Targets (JSON)')} hint={t('Each VU keeps one weighted target. Allow its host above. Use public variables only. The first 25 names and tags are shown separately.')}>
             <Textarea rows={6} value={targets} onChange={(e) => setTargets(e.target.value)} />
+            <p className="my-1 text-xs text-ink-2">{t('Optional isolation check: give every target a unique marker. A foreign marker in an HTTP response stops the run.')}</p>
             <code className="block break-all text-xs text-ink-3">{'[{"name":"A","baseUrl":"https://example.com","weight":1,"tag":"S","variables":{"region":"east"}}]'}</code>
           </Field>
           <Field label={t('Description')}>

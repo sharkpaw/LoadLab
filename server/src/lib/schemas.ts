@@ -265,6 +265,7 @@ const TargetSchema = z.object({
   name: label,
   baseUrl: z.string().url().regex(/^https?:\/\/[a-zA-Z0-9.-]+(:\d+)?(\/[^?#\\\s]*)?$/),
   weight: z.number().int().min(1).max(10000).default(1),
+  marker: z.string().trim().min(3).max(128).optional(),
   tag: label.default('—'),
   variables: z.record(z.string(), z.string()).default({}),
 });

@@ -262,6 +262,11 @@ export function buildScenario(p: Profile, gracefulStop: number): ScenarioInfo {
 
 // Bound dimensions before k6 creates series, consistently across all shards.
 export function compileTargets(targets: Target[], allowed: string[]) {
+  if (targets.some((t) => t.marker)) {
+    if (targets.length < 2 || targets.some((t) => !t.marker || targets.some((other) => other !== t && other.marker?.includes(t.marker!)))) {
+      throw new CompileError(['Isolation requires at least two targets, each with a unique, non-overlapping marker']);
+    }
+  }
   const visible = new Set([...new Set(targets.map((t) => t.tag))].slice(0, 25));
   return targets.map((t, i) => {
     const host = new URL(t.baseUrl).hostname;
@@ -359,6 +364,7 @@ export async function compileRun(site: SiteRow, planInput: unknown, load: Workfl
             options: chromium,
           };
   }
+  if (browserVus && site.targets?.some((t) => t.marker)) errors.push('Isolation checks require HTTP workflows');
   if (browserVus > config.limits.maxBrowserVus) {
     errors.push(`browser VUs can be at most ${config.limits.maxBrowserVus} (requested: ${browserVus}); each one runs a Chromium page`);
   }
