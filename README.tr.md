@@ -172,6 +172,7 @@ Ne OAuth ne de header destekleyen istemciler `https://loadlab.ornek.com/mcp?toke
 - **Sıkılaştırma:** Dışarıdan kayıt kapalıdır. Giriş, 2FA ve şifre sıfırlama denemeleri Redis'te hız sınırlıdır. Durum değiştiren isteklerde köken denetimi yapılır. Bir kullanıcı silindiğinde önbellekteki oturumları da kapatılır. CSP, HSTS (HTTPS'te) ve `X-Frame-Options` başlıkları ayarlıdır.
 - **Hedef güvenliği:** Testler yalnızca sitenin temel URL hostuna ve `allowedHosts` listesine gidebilir. Bu hem plan derlenirken hem de k6 çalışırken denetlenir. VU, hız ve süre `MAX_VUS`, `MAX_RATE`, `MAX_DURATION_SEC` ile sınırlıdır.
 - **MCP erişimi:** PKCE'li, açık onaylı ve token'ları `/mcp` kaynağına bağlı OAuth 2.1 ya da veritabanında yalnızca SHA-256 özeti tutulan, iptal edilebilir API anahtarları.
+- **API anahtarları** bir yetki taşır (`read`, `run`, `manage`, `admin`); belirli sitelerle ve bir bitiş tarihiyle sınırlanabilir. Ayrıntılar: [LoadLab'i başka bir sistemden yönetmek](docs/managed-install.md) (İngilizce).
 
 ### Yönetim komutları (sunucu terminali)
 

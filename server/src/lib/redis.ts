@@ -1,8 +1,8 @@
 import { Redis } from 'ioredis';
-import { config } from './config.js';
+import { config, env } from './config.js';
 
 export function createRedis(): Redis {
-  return new Redis(config.redisUrl, { maxRetriesPerRequest: null, lazyConnect: false });
+  return new Redis(config.redisUrl, { maxRetriesPerRequest: null, lazyConnect: env.NODE_ENV === 'test' });
 }
 
 export const redis = createRedis();

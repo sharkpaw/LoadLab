@@ -9,6 +9,8 @@ import { Fanout, keys, redis } from './lib/redis.js';
 import { harToWorkflow } from './lib/har.js';
 import { siteHosts } from './lib/compiler.js';
 import { WORKFLOW_DSL_DOC } from './lib/schemas.js';
+import { authorize, withAccess, type Access } from './lib/access.js';
+import { ENDPOINTS } from './lib/endpoints.js';
 import * as svc from './lib/services.js';
 
 const fanout = new Fanout();
@@ -17,6 +19,7 @@ const allowedOrigins = new Set([config.publicUrl, ...config.extraOrigins]);
 declare module 'fastify' {
   interface FastifyRequest {
     user?: { id: string; email: string; name: string; twoFactorEnabled?: boolean | null };
+    access?: Access;
   }
 }
 
@@ -47,8 +50,10 @@ async function requireAuth(req: FastifyRequest, reply: FastifyReply) {
   // API key (automation, MCP clients)
   const authz = req.headers.authorization ?? '';
   if (authz.startsWith('Bearer ')) {
-    if (await svc.verifyToken(authz.slice(7).trim())) return;
-    return reply.code(401).send({ error: 'Invalid API key' });
+    const access = await svc.verifyToken(authz.slice(7).trim());
+    if (!access) return reply.code(401).send({ error: 'Invalid API key' });
+    req.access = access;
+    return;
   }
   const session = await auth.api.getSession({ headers: fromNodeHeaders(req.headers) }).catch(() => null);
   if (!session) return reply.code(401).send({ error: 'Authentication required' });
@@ -58,7 +63,12 @@ async function requireAuth(req: FastifyRequest, reply: FastifyReply) {
     if (origin && !allowedOrigins.has(origin)) return reply.code(403).send({ error: 'Invalid origin' });
   }
   req.user = session.user as FastifyRequest['user'];
+  // dashboard users all have the same rights
+  req.access = { id: session.user.id, name: session.user.email, scope: 'admin', siteIds: null };
 }
+
+/** The endpoint table's key for a route; HEAD answers like GET. */
+export const endpointKey = (method: string, url: string | undefined) => `${method === 'HEAD' ? 'GET' : method} ${url}`;
 
 export function registerRoutes(app: FastifyInstance) {
   app.route({ method: ['GET', 'POST'], url: '/api/auth/*', handler: authHandler });
@@ -73,8 +83,17 @@ export function registerRoutes(app: FastifyInstance) {
 
   app.register(async (api) => {
     api.addHook('preHandler', requireAuth);
+    api.addHook('preHandler', async (req) => authorize(req.access!, ENDPOINTS[endpointKey(req.method, req.routeOptions.url)]));
+    // services.ts reads the caller from this context to keep site-limited keys to their sites
+    api.addHook('onRoute', (route) => {
+      const handler = route.handler;
+      route.handler = function (req, reply) {
+        return withAccess(req.access!, () => handler.call(this, req, reply));
+      };
+    });
 
     api.get('/api/me', async (req) => ({
+      access: req.access,
       user: req.user ?? { id: 'api', email: 'api-key', name: 'API' },
       publicUrl: config.publicUrl,
       mcpAllowRun: config.mcpAllowRun,
@@ -206,7 +225,8 @@ export function registerRoutes(app: FastifyInstance) {
 
     // --- API keys ---
     api.get('/api/tokens', async () => svc.listTokens());
-    api.post<{ Body: { name: string } }>('/api/tokens', async (req) => svc.createToken(req.body?.name));
+    api.post('/api/tokens', async (req) => svc.createToken(req.body));
+    api.post<{ Params: { id: string } }>('/api/tokens/:id/rotate', async (req) => svc.rotateToken(req.params.id, req.body));
     api.delete<{ Params: { id: string } }>('/api/tokens/:id', async (req) => svc.deleteToken(req.params.id));
   });
 }

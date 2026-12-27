@@ -6,6 +6,7 @@ import { bigint, bigserial, boolean, check, index, integer, jsonb, pgTable, prim
 import type { Reading } from '../worker/probe.js';
 import type { RunnerConfig } from '../lib/compiler.js';
 import type { PlanConfig, Target, WorkflowDefinition } from '../lib/schemas.js';
+import { SCOPES } from '../lib/access.js';
 
 const createdAt = () => timestamp({ withTimezone: true }).notNull().defaultNow();
 const updatedAt = () => timestamp({ withTimezone: true }).notNull().defaultNow();
@@ -153,14 +154,26 @@ export const runMetrics = pgTable(
   (t) => [primaryKey({ columns: [t.runId, t.t] })],
 );
 
-export const apiTokens = pgTable('api_tokens', {
-  id: uuid().primaryKey().defaultRandom(),
-  name: text().notNull(),
-  tokenHash: text().notNull().unique(),
-  prefix: text().notNull(),
-  createdAt: createdAt(),
-  lastUsedAt: timestamp({ withTimezone: true }),
-});
+export const apiTokens = pgTable(
+  'api_tokens',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    name: text().notNull(),
+    tokenHash: text().notNull().unique(),
+    prefix: text().notNull(),
+    /** No default on purpose: every insert has to say what the key may do. Keys from before scopes became "admin". */
+    scope: text({ enum: SCOPES }).notNull(),
+    /** null = every site. Ids of deleted sites stay, so a key never widens when a site goes away. */
+    siteIds: uuid().array(),
+    expiresAt: timestamp({ withTimezone: true }),
+    /** The replaced secret keeps working until previousExpiresAt, so clients can switch without downtime */
+    previousHash: text(),
+    previousExpiresAt: timestamp({ withTimezone: true }),
+    createdAt: createdAt(),
+    lastUsedAt: timestamp({ withTimezone: true }),
+  },
+  (t) => [check('api_tokens_scope_check', sql`${t.scope} IN ('read', 'run', 'manage', 'admin')`)],
+);
 
 export const settings = pgTable('settings', {
   key: text().primaryKey(),

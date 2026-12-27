@@ -174,6 +174,7 @@ Example prompts:
 - **Hardening:** public sign-up is disabled, and sign-in, 2FA and password-reset attempts are rate-limited in Redis. State-changing requests get an origin check, and deleting a user revokes their cached sessions too. CSP, HSTS (on HTTPS) and `X-Frame-Options` are set.
 - **Target safety:** tests can only reach the site's base URL host and its `allowedHosts`. This is enforced both when a plan is compiled and inside k6 at runtime. VUs, rate and duration are capped by `MAX_VUS`, `MAX_RATE` and `MAX_DURATION_SEC`.
 - **MCP access:** OAuth 2.1 with PKCE, explicit consent and tokens bound to the `/mcp` resource, or revocable API keys stored only as SHA-256 hashes.
+- **API keys** have a scope (`read`, `run`, `manage`, `admin`) and can be limited to sites and expire. See [Run LoadLab from another system](docs/managed-install.md).
 
 ### Admin CLI (server terminal)
 

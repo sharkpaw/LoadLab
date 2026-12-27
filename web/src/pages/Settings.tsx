@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { Copy, KeyRound, Plus, Trash2 } from 'lucide-react';
+import { Copy, KeyRound, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import type { Me } from '../App';
 import { api, errorText } from '../lib/api';
-import { fmtAgo } from '../lib/format';
+import { fmtAgo, fmtDate } from '../lib/format';
 import { msg, t } from '../lib/i18n';
-import { Alert, Badge, Button, Card, Field, Input, PageHeader, useLoad, useToast } from '../components/ui';
+import { Alert, Badge, Button, Card, Field, Input, PageHeader, Select, useLoad, useToast } from '../components/ui';
+import type { Site } from '../components/SiteForm';
 import { AccountSecurity, UsersCard } from '../components/Security';
 
 function CodeBlock({ code }: { code: string }) {
@@ -101,24 +102,131 @@ function ClientSetup({ mcpUrl, tok, oauth }: { mcpUrl: string; tok: string; oaut
   );
 }
 
-export default function SettingsPage({ me, onChange }: { me: Me; onChange: () => void }) {
+const SCOPES = [
+  { value: 'read', label: msg('Read only'), hint: msg('View sites, plans, runs and results. Nothing can be started or changed.') },
+  { value: 'run', label: msg('Start tests'), hint: msg('Read, plus start and stop the tests that already exist.') },
+  { value: 'manage', label: msg('Manage'), hint: msg('Start tests, plus edit sites, workflows, plans and safety limits. MCP drafts need this.') },
+  { value: 'admin', label: msg('Admin'), hint: msg('Everything, including users, API keys and data cleanup.') },
+] as const;
+const EXPIRY = [
+  { value: '', label: msg('Never expires') },
+  { value: '30', label: msg('30 days') },
+  { value: '90', label: msg('90 days') },
+  { value: '365', label: msg('1 year') },
+];
+const DAY = 24 * 3600 * 1000;
+
+function ApiKeys({ onCreated }: { onCreated: (token: string) => void }) {
   const toast = useToast();
   const tokens = useLoad(() => api.get<any[]>('/api/tokens'));
-  const [name, setName] = useState('');
+  const sites = useLoad(() => api.get<Site[]>('/api/sites'));
+  const [form, setForm] = useState({ name: '', scope: 'manage', siteId: '', days: '' });
+  const [created, setCreated] = useState<string | null>(null);
+  const scope = SCOPES.find((s) => s.value === form.scope)!;
+
+  const act = async (fn: () => Promise<any>) => {
+    try {
+      const r = await fn();
+      if (r?.token) {
+        setCreated(r.token);
+        onCreated(r.token);
+      }
+      tokens.reload();
+      return true;
+    } catch (e) {
+      toast(errorText(e), 'bad');
+      return false;
+    }
+  };
+  const create = async () => {
+    const done = await act(() =>
+      api.post('/api/tokens', {
+        name: form.name || 'MCP',
+        scope: form.scope,
+        siteIds: form.siteId && form.scope !== 'admin' ? [form.siteId] : null,
+        expiresAt: form.days ? new Date(Date.now() + Number(form.days) * DAY).toISOString() : null,
+      }),
+    );
+    if (done) setForm({ ...form, name: '' });
+  };
+
+  return (
+    <Card title={<span className="inline-flex items-center gap-2"><KeyRound className="size-4 text-accent" /> {t('API keys')}</span>}>
+      <div className="space-y-4">
+        <div className="grid gap-2 sm:grid-cols-2">
+          <Input className="sm:col-span-2" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} aria-label={t('Name')} placeholder={t('Key name (e.g. Cursor, Gemini CLI)')} />
+          <Field label={t('Scope')} hint={t(scope.hint)}>
+            <Select value={form.scope} onChange={(e) => setForm({ ...form, scope: e.target.value })} options={SCOPES.map((s) => ({ value: s.value, label: t(s.label) }))} />
+          </Field>
+          <Field label={t('Site')} hint={form.scope === 'admin' ? t('Admin keys always cover every site.') : undefined}>
+            <Select
+              value={form.scope === 'admin' ? '' : form.siteId}
+              disabled={form.scope === 'admin'}
+              onChange={(e) => setForm({ ...form, siteId: e.target.value })}
+              options={[{ value: '', label: t('All sites') }, ...(sites.data ?? []).map((s) => ({ value: s.id, label: s.name }))]}
+            />
+          </Field>
+          <Field label={t('Expiry')}>
+            <Select value={form.days} onChange={(e) => setForm({ ...form, days: e.target.value })} options={EXPIRY.map((x) => ({ value: x.value, label: t(x.label) }))} />
+          </Field>
+          <div className="flex items-end justify-end">
+            <Button variant="primary" icon={<Plus className="size-4" />} onClick={create}>
+              {t('Create')}
+            </Button>
+          </div>
+        </div>
+        {created && (
+          <Alert tone="good" title={t('Key created — it is shown only once')}>
+            <code className="break-all">{created}</code>
+          </Alert>
+        )}
+        <ul className="divide-y divide-line/60 rounded-md border border-line">
+          {(tokens.data ?? []).map((tk) => {
+            const expired = tk.expiresAt && new Date(tk.expiresAt) <= new Date();
+            const limited = tk.siteIds?.map((id: string) => sites.data?.find((s) => s.id === id)?.name ?? t('deleted site')).join(', ');
+            return (
+              <li key={tk.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-sm">
+                <span className="font-medium">{tk.name}</span>
+                <code className="text-xs text-ink-3">{tk.prefix}…</code>
+                <Badge tone={tk.scope === 'admin' ? 'warn' : 'neutral'}>{t(SCOPES.find((s) => s.value === tk.scope)?.label ?? tk.scope)}</Badge>
+                {limited && <Badge>{limited}</Badge>}
+                {tk.expiresAt && <Badge tone={expired ? 'bad' : 'neutral'}>{expired ? t('expired') : t('until {date}', { date: fmtDate(tk.expiresAt) })}</Badge>}
+                <span className="ml-auto text-xs text-ink-3">{tk.lastUsedAt ? t('last used {ago}', { ago: fmtAgo(tk.lastUsedAt) }) : t('never used')}</span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  aria-label={t('Replace key')}
+                  title={t('Replace key')}
+                  onClick={() => {
+                    if (confirm(t('Create a new secret for this key? The old one keeps working for 24 hours.'))) void act(() => api.post(`/api/tokens/${tk.id}/rotate`, { overlapSec: 86400 }));
+                  }}
+                >
+                  <RefreshCw className="size-3.5" />
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  aria-label={t('Delete')}
+                  onClick={() => {
+                    if (confirm(t('Revoke this key?'))) void act(() => api.del(`/api/tokens/${tk.id}`));
+                  }}
+                >
+                  <Trash2 className="size-3.5" />
+                </Button>
+              </li>
+            );
+          })}
+          {!tokens.data?.length && <li className="px-3 py-3 text-sm text-ink-3">{t('No keys yet.')}</li>}
+        </ul>
+      </div>
+    </Card>
+  );
+}
+
+export default function SettingsPage({ me, onChange }: { me: Me; onChange: () => void }) {
   const [created, setCreated] = useState<string | null>(null);
   const mcpUrl = `${me.publicUrl}/mcp`;
   const tok = created ?? '<API_KEY>';
-
-  const create = async () => {
-    try {
-      const r = await api.post('/api/tokens', { name: name || 'MCP' });
-      setCreated(r.token);
-      setName('');
-      tokens.reload();
-    } catch (e) {
-      toast(errorText(e), 'bad');
-    }
-  };
 
   return (
     <>
@@ -126,43 +234,7 @@ export default function SettingsPage({ me, onChange }: { me: Me; onChange: () =>
       <div className="grid gap-4 xl:grid-cols-2">
         <AccountSecurity me={me} onChange={onChange} />
         <UsersCard me={me} />
-        <Card title={<span className="inline-flex items-center gap-2"><KeyRound className="size-4 text-accent" /> {t('API keys')}</span>}>
-          <div className="space-y-4">
-            <div className="flex gap-2">
-              <Input value={name} onChange={(e) => setName(e.target.value)} placeholder={t('Key name (e.g. Cursor, Gemini CLI)')} />
-              <Button variant="primary" icon={<Plus className="size-4" />} onClick={create}>
-                {t('Create')}
-              </Button>
-            </div>
-            {created && (
-              <Alert tone="good" title={t('Key created — it is shown only once')}>
-                <code className="break-all">{created}</code>
-              </Alert>
-            )}
-            <ul className="divide-y divide-line/60 rounded-md border border-line">
-              {(tokens.data ?? []).map((tk) => (
-                <li key={tk.id} className="flex items-center gap-3 px-3 py-2 text-sm">
-                  <span className="font-medium">{tk.name}</span>
-                  <code className="text-xs text-ink-3">{tk.prefix}…</code>
-                  <span className="ml-auto text-xs text-ink-3">{tk.lastUsedAt ? t('last used {ago}', { ago: fmtAgo(tk.lastUsedAt) }) : t('never used')}</span>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    aria-label={t('Delete')}
-                    onClick={async () => {
-                      if (!confirm(t('Revoke this key?'))) return;
-                      await api.del(`/api/tokens/${tk.id}`);
-                      tokens.reload();
-                    }}
-                  >
-                    <Trash2 className="size-3.5" />
-                  </Button>
-                </li>
-              ))}
-              {!tokens.data?.length && <li className="px-3 py-3 text-sm text-ink-3">{t('No keys yet.')}</li>}
-            </ul>
-          </div>
-        </Card>
+        <ApiKeys onCreated={setCreated} />
 
         <Card title={t('MCP connection')}>
           <div className="space-y-4 text-sm">

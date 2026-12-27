@@ -7,6 +7,8 @@ import { z } from 'zod';
 import { config } from './lib/config.js';
 import { auth } from './lib/auth.js';
 import * as svc from './lib/services.js';
+import { isAllowed, withAccess, type Access } from './lib/access.js';
+import { MCP_TOOLS } from './lib/endpoints.js';
 import { GateSchema } from './lib/gate.js';
 import { PROFILE_KINDS, SiteInputSchema, WORKFLOW_DSL_DOC } from './lib/schemas.js';
 
@@ -30,10 +32,10 @@ function text(data: unknown) {
   return { content: [{ type: 'text' as const, text: typeof data === 'string' ? data : JSON.stringify(data, null, 2) }] };
 }
 
-function wrap<A>(fn: (args: A) => Promise<unknown>) {
+function run<A>(access: Access, fn: (args: A) => Promise<unknown>) {
   return async (args: A) => {
     try {
-      return text(await fn(args));
+      return text(await withAccess(access, () => fn(args)));
     } catch (e) {
       const err = e as svc.HttpError;
       const details = err.details ? `\n${JSON.stringify(err.details, null, 2)}` : '';
@@ -121,8 +123,8 @@ function trimRun(r: any) {
   };
 }
 
-export function buildMcpServer(): McpServer {
-  const server = new McpServer(
+export function buildMcpServer(access: Access): McpServer {
+  const mcp = new McpServer(
     { name: 'loadlab', version: '1.0.0' },
     {
       instructions:
@@ -132,6 +134,16 @@ export function buildMcpServer(): McpServer {
         'then read the step-by-step trace with get_run_results. Use probe_page to learn the site structure.',
     },
   );
+
+  const wrap = <A>(fn: (args: A) => Promise<unknown>) => run(access, fn);
+  // Tools the key may not call are left out; one without a rule stops the server from being built
+  const server = {
+    registerTool: ((name: string, ...rest: [any, any]) => {
+      const rule = MCP_TOOLS[name];
+      if (!rule) throw new Error(`MCP tool ${name} has no access rule`);
+      if (isAllowed(access, rule)) mcp.registerTool(name, ...rest);
+    }) as McpServer['registerTool'],
+  };
 
   server.registerTool('get_guide', { title: 'DSL and profile guide', description: 'Explains the workflow DSL and test profiles. Call this first.', inputSchema: {} }, wrap(async () => `${WORKFLOW_DSL_DOC}\n\n${PROFILE_DOC}`));
 
@@ -348,7 +360,7 @@ export function buildMcpServer(): McpServer {
 
   server.registerTool('get_system_status', { title: 'System status', description: 'LoadLab\'s own resource usage: worker CPU/RAM, Postgres/Redis size, disk.', inputSchema: {}, annotations: { readOnlyHint: true } }, wrap(async () => svc.systemStatus()));
 
-  return server;
+  return mcp;
 }
 
 /**
@@ -381,8 +393,11 @@ export function registerMcp(app: FastifyInstance) {
     const queryToken = String((req.query as Record<string, unknown>)?.token ?? '');
     // API keys (ll_… or MCP_TOKEN) and OAuth access tokens are both accepted; the user picks one per client
     const apiKey = queryToken || (bearer.startsWith('ll_') || (config.mcpToken && bearer === config.mcpToken) ? bearer : '');
+    // OAuth clients act for a signed-in dashboard user; nothing here needs more than "manage"
+    let access: Access | null = { id: 'oauth', name: 'OAuth', scope: 'manage', siteIds: null };
     if (apiKey) {
-      if (!(await svc.verifyToken(apiKey))) return reply.code(401).send(unauthorized('Invalid API key'));
+      access = await svc.verifyToken(apiKey);
+      if (!access) return reply.code(401).send(unauthorized('Invalid API key'));
     } else if (oauthGuard) {
       const res = await oauthGuard(new Request(config.mcpResource, { method: req.method, headers: fromNodeHeaders(req.headers) }));
       if (res.status !== 204) return forward(reply, res);
@@ -392,7 +407,7 @@ export function registerMcp(app: FastifyInstance) {
     if (req.method !== 'POST') {
       return reply.code(405).header('Allow', 'POST').send({ jsonrpc: '2.0', error: { code: -32000, message: 'Stateless MCP server: POST only' }, id: null });
     }
-    const server = buildMcpServer();
+    const server = buildMcpServer(access);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     reply.raw.on('close', () => {
       transport.close().catch(() => {});

@@ -14,6 +14,7 @@ A self-hosted load-testing platform on top of [k6](https://github.com/grafana/k6
 | `server/src/routes.ts` | REST routes + Better Auth handler mount + `/api/runs/:id/live` (SSE) |
 | `server/src/mcp.ts` | MCP server (Streamable HTTP, stateless). Tools call the same services as REST |
 | `server/src/lib/services.ts` | **All business logic** (sites, workflows, plans, runs, system). REST and MCP are thin wrappers |
+| `server/src/lib/endpoints.ts`, `lib/access.ts` | The scope every REST endpoint and MCP tool needs, and the caller of the current request (`currentAccess()`) |
 | `server/src/lib/auth.ts`, `lib/mailer.ts`, `cli.ts` | Better Auth setup (2FA, rate limits, reset mail), optional SMTP with log fallback, admin CLI |
 | `server/src/lib/compiler.ts` | Plan + workflows → k6 runner config (profiles → scenarios, includes, host allowlist, limits) |
 | `server/src/lib/schemas.ts` | Zod schemas for the workflow DSL and plan config, plus the DSL docs shown to users/LLMs |
@@ -48,6 +49,8 @@ bun src/cli.ts help         # users, reset-password, disable-2fa, revoke-session
 cp .env.example .env && docker compose up -d --build     # http://localhost:8080
 # e2e smoke test against a running stack with docker-compose.ci.yml
 BASE_URL=http://localhost:8080 TARGET_URL=http://target ADMIN_PASSWORD=… bun server/test/e2e/smoke.ts
+# scopes and site limits of API keys; needs the target of docker-compose.demo.yml
+BASE_URL=http://localhost:8080 TARGET_URL=http://target:8080 ADMIN_PASSWORD=… bun server/test/e2e/keys.ts
 ```
 
 CI (`.github/workflows/ci.yml`) runs all of the above on every push and PR, then boots the stack in Docker and runs the smoke test.
@@ -66,6 +69,7 @@ CI (`.github/workflows/ci.yml`) runs all of the above on every push and PR, then
 
 ## Safety rules (do not weaken)
 
+- Every REST route and MCP tool needs an entry in `lib/endpoints.ts`; without one it is refused and a test fails. Services that load a record by id go through `siteRow`, `getWorkflow`, `getPlan`, `getRun` or `runStatus` (or call `checkSite`), and lists filter with `ownSites`, so site-limited keys never see other sites. Background work runs inside `withAccess(SYSTEM, …)`.
 - A test may only send requests to its site's `baseUrl` host and `allowedHosts`. This is enforced at compile time (`checkStaticHosts`) **and** at runtime in `runner.js` (`hostAllowed`). Keep both.
 - MCP accepts API keys (`ll_…`) and OAuth 2.1 access tokens from `@better-auth/mcp` (verified against our JWKS with the `/mcp` audience). Keep both paths in `registerMcp`, and keep the consent screen.
 - MCP creates **drafts** only; starting a test over MCP is gated by `MCP_ALLOW_RUN` (default off). MCP may edit drafts, not active workflows/plans.

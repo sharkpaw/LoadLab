@@ -37,6 +37,25 @@ async function call<T = any>(method: string, path: string, body?: unknown, heade
   return { status: res.status, data };
 }
 
+/** A request with an API key only, without the signed-in session. */
+export async function asKey(token: string, method: string, path: string, body?: unknown, headers: Record<string, string> = {}) {
+  const res = await fetch(BASE + path, {
+    method,
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${token}`, ...headers },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await res.text();
+  return { status: res.status, headers: res.headers, data: text.startsWith('{') || text.startsWith('[') ? JSON.parse(text) : (text as any) };
+}
+
+/** Text answer of an MCP tool, the tool list without a name, or null if the key is refused. */
+export async function mcpTool(token: string, name: string | null, args: unknown = {}) {
+  const rpc = name ? { method: 'tools/call', params: { name, arguments: args } } : { method: 'tools/list', params: {} };
+  const r = await asKey(token, 'POST', '/mcp', { jsonrpc: '2.0', id: 1, ...rpc }, { accept: 'application/json, text/event-stream' });
+  if (r.status === 401) return null;
+  return name ? r.data.result.content[0].text : r.data.result.tools;
+}
+
 async function ok<T = any>(method: string, path: string, body?: unknown): Promise<T> {
   const r = await call<T>(method, path, body);
   if (r.status >= 400) throw new Error(`${method} ${path} → ${r.status} ${JSON.stringify(r.data)}`);

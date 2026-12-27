@@ -2,7 +2,8 @@ import { evaluateGate, GateSchema } from './gate.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { CronExpressionParser } from 'cron-parser';
-import { and, asc, count, desc, eq, getTableColumns, inArray, isNotNull, lt, ne, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, count, desc, eq, getTableColumns, gt, inArray, isNotNull, isNull, lt, ne, or, sql, type SQL } from 'drizzle-orm';
+import type { PgColumn } from 'drizzle-orm/pg-core';
 import { config } from './config.js';
 import { db, pool } from './db.js';
 import { keys, redis } from './redis.js';
@@ -20,13 +21,11 @@ import {
   type SiteRow,
   type WorkflowRow,
 } from './compiler.js';
-import { formatZodError, SiteInputSchema, type PlanConfig, type SiteInput } from './schemas.js';
+import { formatZodError, RotateInputSchema, SiteInputSchema, TokenInputSchema, type PlanConfig, type SiteInput } from './schemas.js';
+import { canUseSite, currentAccess, hasScope, SYSTEM, withAccess, type Access } from './access.js';
+import { HttpError } from './errors.js';
 
-export class HttpError extends Error {
-  constructor(public status: number, message: string, public details?: unknown) {
-    super(message);
-  }
-}
+export { HttpError };
 
 function notFound(what: string): never {
   throw new HttpError(404, `${what} not found`);
@@ -35,6 +34,23 @@ function notFound(what: string): never {
 function asUuid(id: string, what = 'record'): string {
   if (!/^[0-9a-f-]{36}$/i.test(id ?? '')) notFound(what);
   return id;
+}
+
+/** Records of a site outside the key's limit look the same as records that don't exist. */
+function checkSite(siteId: string, what: string) {
+  if (!canUseSite(siteId)) notFound(what);
+}
+
+/** Filter for lists; undefined when the caller may see every site. */
+function ownSites(col: PgColumn): SQL | undefined {
+  const { siteIds } = currentAccess();
+  return siteIds ? inArray(col, siteIds) : undefined;
+}
+
+/** Shared workflows (no site) can be read and used by every key, but changing one affects every site. */
+function checkWorkflowWrite(siteId: string | null | undefined) {
+  if (siteId) checkSite(siteId, 'Site');
+  else if (currentAccess().siteIds) throw new HttpError(403, 'This key is limited to specific sites and cannot change shared workflows');
 }
 
 export const PROFILE_LABELS: Record<string, string> = {
@@ -56,8 +72,15 @@ const olderThanDays = (col: typeof runs.finishedAt, days: number) => lt(col, sql
 // Sites
 // ---------------------------------------------------------------------------
 
+/** Headers, variables and datasets often hold test accounts; keys below "manage" see their names only. */
+function withoutSecrets<T extends Pick<SiteRow, 'headers' | 'variables' | 'datasets'>>(site: T): T {
+  if (hasScope(currentAccess(), 'manage')) return site;
+  const hide = (o: Record<string, string>) => Object.fromEntries(Object.keys(o).map((k) => [k, '***']));
+  return { ...site, headers: hide(site.headers), variables: hide(site.variables), datasets: Object.fromEntries(Object.keys(site.datasets).map((k) => [k, []])) };
+}
+
 export async function listSites() {
-  return db
+  const rows = await db
     .select({
       ...getTableColumns(sites),
       workflowCount: db.$count(workflows, and(eq(workflows.siteId, sites.id), ne(workflows.status, 'archived'))),
@@ -66,16 +89,19 @@ export async function listSites() {
       lastRunAt: sql<Date | null>`(SELECT max(r.created_at) FROM runs r WHERE r.site_id = "sites"."id")`,
     })
     .from(sites)
+    .where(ownSites(sites.id))
     .orderBy(asc(sites.name));
+  return rows.map(withoutSecrets);
 }
 
 async function siteRow(id: string): Promise<SiteRow & typeof sites.$inferSelect> {
+  checkSite(asUuid(id, 'Site').toLowerCase(), 'Site');
   const [r] = await db.select().from(sites).where(eq(sites.id, asUuid(id, 'site'))).limit(1);
   if (!r) notFound('Site');
   return r;
 }
 
-export const getSite = siteRow;
+export const getSite = async (id: string) => withoutSecrets(await siteRow(id));
 
 function parseSite(input: unknown): SiteInput {
   const r = SiteInputSchema.safeParse(input);
@@ -113,6 +139,9 @@ export async function createSite(input: unknown) {
 export async function updateSite(id: string, input: unknown) {
   const cur = await siteRow(id);
   const s = parseSite({ ...cur, ...(input as object) });
+  if (currentAccess().siteIds && siteHosts(cur).sort().join() !== siteHosts({ baseUrl: s.baseUrl, allowedHosts: s.allowedHosts ?? [] }).sort().join()) {
+    throw new HttpError(403, 'This key is limited to specific sites and cannot change which hosts a site may reach');
+  }
   const [r] = await db
     .update(sites)
     .set({ ...siteValues(s), updatedAt: now() })
@@ -122,6 +151,7 @@ export async function updateSite(id: string, input: unknown) {
 }
 
 export async function deleteSite(id: string) {
+  await siteRow(id);
   const busy = await db.$count(runs, and(eq(runs.siteId, asUuid(id)), inArray(runs.status, ACTIVE_RUN_STATUSES)));
   if (busy) throw new HttpError(409, 'A test is running on this site; stop it first');
   await db.delete(sites).where(eq(sites.id, id));
@@ -132,7 +162,7 @@ const summaryNum = (key: string) => sql<number | null>`(${runs.summary}->>${key}
 
 /** Benchmark history for a site (key metrics of finished runs). */
 export async function siteBenchmark(siteId: string) {
-  const site = await siteRow(siteId);
+  const site = await getSite(siteId);
   const items = await db
     .select({
       id: runs.id,
@@ -246,13 +276,15 @@ const workflowWithSite = { ...getTableColumns(workflows), siteName: sites.name }
 
 export const loadWorkflow = async (id: string): Promise<WorkflowRow | null> => {
   if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
-  const [r] = await db.select({ id: workflows.id, name: workflows.name, status: workflows.status, definition: workflows.definition }).from(workflows).where(eq(workflows.id, id)).limit(1);
-  return r ?? null;
+  const [r] = await db.select({ id: workflows.id, siteId: workflows.siteId, name: workflows.name, status: workflows.status, definition: workflows.definition }).from(workflows).where(eq(workflows.id, id)).limit(1);
+  return r && (!r.siteId || canUseSite(r.siteId)) ? r : null;
 };
 
 export async function listWorkflows(f: { siteId?: string; status?: string } = {}) {
   const conds: (SQL | undefined)[] = [];
-  if (f.siteId) conds.push(or(eq(workflows.siteId, asUuid(f.siteId, 'site')), sql`${workflows.siteId} IS NULL`));
+  if (f.siteId) conds.push(or(eq(workflows.siteId, asUuid(f.siteId, 'site')), isNull(workflows.siteId)));
+  const own = ownSites(workflows.siteId);
+  if (own) conds.push(or(own, isNull(workflows.siteId)));
   conds.push(f.status ? eq(workflows.status, f.status as WorkflowStatus) : ne(workflows.status, 'archived'));
   return db
     .select(workflowWithSite)
@@ -265,6 +297,7 @@ export async function listWorkflows(f: { siteId?: string; status?: string } = {}
 export async function getWorkflow(id: string) {
   const [r] = await db.select(workflowWithSite).from(workflows).leftJoin(sites, eq(sites.id, workflows.siteId)).where(eq(workflows.id, asUuid(id, 'workflow'))).limit(1);
   if (!r) notFound('Workflow');
+  if (r.siteId) checkSite(r.siteId, 'Workflow');
   return r;
 }
 
@@ -306,6 +339,7 @@ function parseDefinition(def: unknown) {
 export async function createWorkflow(input: WorkflowInput, source: string) {
   if (!input?.name?.trim()) throw new HttpError(400, 'Name is required');
   const def = parseDefinition(input.definition);
+  checkWorkflowWrite(input.siteId);
   if (input.siteId) await siteRow(input.siteId);
   const status: WorkflowStatus = source === 'mcp' ? 'draft' : (input.status ?? 'draft');
   const created = await db.transaction(async (tx) => {
@@ -321,6 +355,8 @@ export async function createWorkflow(input: WorkflowInput, source: string) {
 
 export async function updateWorkflow(id: string, patch: Partial<WorkflowInput>, source: string) {
   const cur = await getWorkflow(id);
+  checkWorkflowWrite(cur.siteId);
+  if (patch.siteId !== undefined) checkWorkflowWrite(patch.siteId);
   if (source === 'mcp' && cur.status !== 'draft') {
     throw new HttpError(409, 'MCP can only edit draft workflows. To change an active workflow, create a draft copy with duplicate_workflow.');
   }
@@ -353,7 +389,7 @@ export async function duplicateWorkflow(id: string, source: string, name?: strin
 }
 
 export async function deleteWorkflow(id: string) {
-  await getWorkflow(id);
+  checkWorkflowWrite((await getWorkflow(id)).siteId);
   const used = await db
     .select({ name: testPlans.name })
     .from(testPlans)
@@ -367,6 +403,7 @@ export async function deleteWorkflow(id: string) {
 }
 
 export async function workflowVersionList(id: string) {
+  await getWorkflow(id);
   return db
     .select({ version: workflowVersions.version, source: workflowVersions.source, createdAt: workflowVersions.createdAt, definition: workflowVersions.definition })
     .from(workflowVersions)
@@ -391,7 +428,7 @@ const planWithSite = {
 };
 
 export async function listPlans(f: { siteId?: string; status?: string } = {}) {
-  const conds: SQL[] = [];
+  const conds: (SQL | undefined)[] = [ownSites(testPlans.siteId)];
   if (f.siteId) conds.push(eq(testPlans.siteId, asUuid(f.siteId, 'site')));
   if (f.status) conds.push(eq(testPlans.status, f.status as PlanStatus));
   return db
@@ -405,6 +442,7 @@ export async function listPlans(f: { siteId?: string; status?: string } = {}) {
 export async function getPlan(id: string) {
   const [r] = await db.select(planWithSite).from(testPlans).innerJoin(sites, eq(sites.id, testPlans.siteId)).where(eq(testPlans.id, asUuid(id, 'plan'))).limit(1);
   if (!r) notFound('Plan');
+  checkSite(r.siteId, 'Plan');
   return r;
 }
 
@@ -557,6 +595,7 @@ export async function debugWorkflow(workflowId: string, siteId: string, iteratio
 export async function rerun(runId: string, trigger: string) {
   const [r] = await db.select({ siteId: runs.siteId, planId: runs.planId, name: runs.name, planSnapshot: runs.planSnapshot }).from(runs).where(eq(runs.id, asUuid(runId, 'run'))).limit(1);
   if (!r) notFound('Run');
+  checkSite(r.siteId, 'Run');
   return enqueueRun({ site: await siteRow(r.siteId), planId: r.planId, name: r.name, cfg: r.planSnapshot, trigger });
 }
 
@@ -586,7 +625,7 @@ const runListColumns = {
 };
 
 export async function listRuns(f: { siteId?: string; status?: string; planId?: string; limit?: number } = {}) {
-  const conds: SQL[] = [];
+  const conds: (SQL | undefined)[] = [ownSites(runs.siteId)];
   if (f.siteId) conds.push(eq(runs.siteId, asUuid(f.siteId, 'site')));
   if (f.planId) conds.push(eq(runs.planId, asUuid(f.planId, 'plan')));
   if (f.status === 'active') conds.push(inArray(runs.status, ACTIVE_RUN_STATUSES));
@@ -614,6 +653,7 @@ export async function getRun(id: string) {
     .where(eq(runs.id, asUuid(id, 'run')))
     .limit(1);
   if (!r) notFound('Run');
+  checkSite(r.siteId, 'Run');
   const { config: cfg, planSnapshot, ...rest } = r;
   const out: Record<string, any> = {
     ...rest,
@@ -630,6 +670,7 @@ export async function getRun(id: string) {
 
 /** Per-second series. Keys are returned in the same format as the live stream (SSE) (snake_case). */
 export async function runMetricsList(id: string) {
+  await runStatus(id);
   const m = runMetrics;
   return db
     .select({
@@ -660,6 +701,7 @@ export async function runMetricsList(id: string) {
 async function runStatus(id: string) {
   const [r] = await db.select({ status: runs.status, siteId: runs.siteId }).from(runs).where(eq(runs.id, asUuid(id, 'run'))).limit(1);
   if (!r) notFound('Run');
+  checkSite(r.siteId, 'Run');
   return r;
 }
 
@@ -705,6 +747,7 @@ export async function regressionGate(id: string, input: unknown) {
   const fields = { id: runs.id, siteId: runs.siteId, status: runs.status, kind: runs.kind, summary: runs.summary };
   const [current] = await db.select(fields).from(runs).where(eq(runs.id, asUuid(id, 'run')));
   if (!current) notFound('Run');
+  checkSite(current.siteId, 'Run');
   const [reference] = await db.select(fields).from(runs).where(and(
     eq(runs.siteId, current.siteId), ne(runs.id, id),
     limits.baselineId ? eq(runs.id, limits.baselineId) : eq(runs.isBaseline, true),
@@ -890,25 +933,71 @@ export async function cleanup(opts: { olderThanDays: number; mode: 'metrics' | '
 }
 
 // ---------------------------------------------------------------------------
-// API keys (MCP)
+// API keys (REST and MCP)
 // ---------------------------------------------------------------------------
 
 export const hashToken = (t: string) => crypto.createHash('sha256').update(t).digest('hex');
+const newToken = () => `ll_${crypto.randomBytes(24).toString('base64url')}`;
+export const tokenPrefix = (t: string) => t.slice(0, 7);
+
+const tokenColumns = {
+  id: apiTokens.id,
+  name: apiTokens.name,
+  prefix: apiTokens.prefix,
+  scope: apiTokens.scope,
+  siteIds: apiTokens.siteIds,
+  expiresAt: apiTokens.expiresAt,
+  previousExpiresAt: apiTokens.previousExpiresAt,
+  createdAt: apiTokens.createdAt,
+  lastUsedAt: apiTokens.lastUsedAt,
+};
 
 export async function listTokens() {
-  return db
-    .select({ id: apiTokens.id, name: apiTokens.name, prefix: apiTokens.prefix, createdAt: apiTokens.createdAt, lastUsedAt: apiTokens.lastUsedAt })
-    .from(apiTokens)
-    .orderBy(desc(apiTokens.createdAt));
+  return db.select(tokenColumns).from(apiTokens).orderBy(desc(apiTokens.createdAt));
 }
 
-export async function createToken(name: string) {
-  if (!name?.trim()) throw new HttpError(400, 'Name is required');
-  const token = `ll_${crypto.randomBytes(24).toString('base64url')}`;
+function futureDate(s: string | null | undefined): Date | null {
+  if (!s) return null;
+  const d = new Date(s);
+  if (d <= new Date()) throw new HttpError(400, 'The expiry date must be in the future');
+  return d;
+}
+
+export async function createToken(input: unknown) {
+  const p = TokenInputSchema.safeParse(input);
+  if (!p.success) throw new HttpError(400, 'Invalid API key settings', formatZodError(p.error));
+  const { name, scope, siteIds, expiresAt } = p.data;
+  if (siteIds) {
+    if (scope === 'admin') throw new HttpError(400, 'An admin key cannot be limited to sites; use "manage" or less');
+    for (const id of siteIds) await siteRow(id);
+  }
+  const token = newToken();
   const [r] = await db
     .insert(apiTokens)
-    .values({ name: name.trim(), tokenHash: hashToken(token), prefix: token.slice(0, 7) })
-    .returning({ id: apiTokens.id, name: apiTokens.name, prefix: apiTokens.prefix, createdAt: apiTokens.createdAt });
+    .values({ name, scope, siteIds: siteIds ?? null, expiresAt: futureDate(expiresAt), tokenHash: hashToken(token), prefix: tokenPrefix(token) })
+    .returning(tokenColumns);
+  return { ...r, token };
+}
+
+/** Replaces the secret of a key; scope, sites and id stay. The old secret can keep working for a while. */
+export async function rotateToken(id: string, input: unknown) {
+  const p = RotateInputSchema.safeParse(input ?? {});
+  if (!p.success) throw new HttpError(400, 'Invalid rotation settings', formatZodError(p.error));
+  const { overlapSec, expiresAt } = p.data;
+  const token = newToken();
+  const [r] = await db
+    .update(apiTokens)
+    .set({
+      tokenHash: hashToken(token),
+      prefix: tokenPrefix(token),
+      // SET expressions read the row as it was, so this is the secret being replaced
+      previousHash: overlapSec ? sql`${apiTokens.tokenHash}` : null,
+      previousExpiresAt: overlapSec ? new Date(Date.now() + overlapSec * 1000) : null,
+      expiresAt: expiresAt === undefined ? undefined : futureDate(expiresAt),
+    })
+    .where(eq(apiTokens.id, asUuid(id, 'API key')))
+    .returning(tokenColumns);
+  if (!r) notFound('API key');
   return { ...r, token };
 }
 
@@ -917,18 +1006,34 @@ export async function deleteToken(id: string) {
   return { ok: true };
 }
 
-export async function verifyToken(token: string): Promise<boolean> {
-  if (!token) return false;
-  if (config.mcpToken && token.length === config.mcpToken.length && crypto.timingSafeEqual(Buffer.from(token), Buffer.from(config.mcpToken))) return true;
-  const r = await db.update(apiTokens).set({ lastUsedAt: now() }).where(eq(apiTokens.tokenHash, hashToken(token))).returning({ id: apiTokens.id });
-  return r.length > 0;
+/** What a key may do, or null for an unknown, revoked or expired one. */
+export async function verifyToken(token: string): Promise<Access | null> {
+  if (!token) return null;
+  if (config.mcpToken && token.length === config.mcpToken.length && crypto.timingSafeEqual(Buffer.from(token), Buffer.from(config.mcpToken))) {
+    return { id: 'env', name: 'MCP_TOKEN', scope: 'admin', siteIds: null };
+  }
+  const hash = hashToken(token);
+  const [r] = await db
+    .update(apiTokens)
+    .set({ lastUsedAt: now() })
+    .where(
+      and(
+        or(eq(apiTokens.tokenHash, hash), and(eq(apiTokens.previousHash, hash), gt(apiTokens.previousExpiresAt, sql`now()`))),
+        or(isNull(apiTokens.expiresAt), gt(apiTokens.expiresAt, sql`now()`)),
+      ),
+    )
+    .returning({ id: apiTokens.id, name: apiTokens.name, scope: apiTokens.scope, siteIds: apiTokens.siteIds });
+  return r ?? null;
 }
 
 // ---------------------------------------------------------------------------
 // Background: scheduler and janitor
 // ---------------------------------------------------------------------------
 
-export async function schedulerTick() {
+export const schedulerTick = () => withAccess(SYSTEM, runScheduler);
+export const janitorTick = () => withAccess(SYSTEM, runJanitor);
+
+async function runScheduler() {
   // With multiple api replicas only one schedules (session-level advisory lock)
   const client = await pool.connect();
   try {
@@ -966,7 +1071,7 @@ export async function schedulerTick() {
 
 let lastRetention = 0;
 
-export async function janitorTick() {
+async function runJanitor() {
   // runs whose worker has disappeared
   const orphans = await db
     .select({ id: runs.id, workerId: runs.workerId })

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { SCOPES } from './access.js';
 
 // ---------------------------------------------------------------------------
 // Workflow DSL
@@ -283,6 +284,20 @@ export const SiteInputSchema = z.object({
   datasets: z.record(z.string(), z.array(z.record(z.string(), z.any()))).optional(),
 });
 export type SiteInput = z.infer<typeof SiteInputSchema>;
+
+export const TokenInputSchema = z.object({
+  name: z.string().trim().min(1, 'is required').max(120),
+  scope: z.enum(SCOPES).default('read'),
+  siteIds: z.array(z.uuid()).min(1).max(200).nullable().optional(),
+  expiresAt: z.iso.datetime({ offset: true }).nullable().optional(),
+});
+
+export const RotateInputSchema = z.object({
+  /** How long the old secret keeps working (0 = stops now, at most 7 days) */
+  overlapSec: z.number().int().min(0).max(604_800).default(0),
+  /** A new expiry date; null removes it, leaving it out keeps the current one */
+  expiresAt: z.iso.datetime({ offset: true }).nullable().optional(),
+});
 
 export function formatZodError(err: z.ZodError): string[] {
   return err.issues.map((i) => `${i.path.length ? i.path.join('.') : '(root)'}: ${i.message}`);
