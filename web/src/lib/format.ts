@@ -66,3 +66,8 @@ export function fmtAgo(v: string | Date | null | undefined): string {
   if (d < 86400) return rtf.format(-Math.floor(d / 3600), 'hour');
   return rtf.format(-Math.floor(d / 86400), 'day');
 }
+
+/** Where the load of a run came from: "Office Mac (Istanbul) + LoadLab". */
+export function originText(summary: { origin?: { name: string; location: string }[] } | null | undefined): string {
+  return (summary?.origin ?? []).map((o) => (o.location ? `${o.name} (${o.location})` : o.name)).join(' + ');
+}

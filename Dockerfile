@@ -32,8 +32,12 @@ COPY server/src ./src
 COPY server/k6 ./k6
 COPY server/migrations ./migrations
 COPY --from=web /app/web/dist /app/web/dist
-RUN mkdir -p /tmp/loadlab && chown bun:bun /tmp/loadlab
+# /data: where a test server (src/agent.ts) keeps its key
+RUN mkdir -p /tmp/loadlab /data && chown bun:bun /tmp/loadlab /data && chmod 700 /data
+# release images carry their own name, so the dashboard can tell how to start a test server of the same version
+ARG TEST_SERVER_IMAGE=
 ENV NODE_ENV=production \
+    TEST_SERVER_IMAGE=${TEST_SERVER_IMAGE} \
     K6_BIN=/usr/bin/k6 \
     WEB_DIST=/app/web/dist \
     WORK_DIR=/tmp/loadlab \

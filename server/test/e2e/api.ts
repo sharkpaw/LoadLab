@@ -121,6 +121,22 @@ await step('requests that do not match the document are refused', async () => {
   }
 });
 
+await step('test servers', async () => {
+  const s = await api('POST /api/test-servers', { body: { name: 'Mac', kind: 'computer', labels: ['a', 'a'] } });
+  assert(/^[0-9A-Z]{4}(-[0-9A-Z]{4}){3}$/.test(s.code) && s.key === null && s.labels.length === 1, `new: ${JSON.stringify(s)}`);
+  const again = await api('POST /api/test-servers/:id/pairing', { id: s.id });
+  assert(again.code !== s.code, 'new code');
+  const changed = await api('PUT /api/test-servers/:id', { id: s.id, body: { location: 'Desk' } });
+  assert(changed.location === 'Desk' && changed.name === 'Mac' && changed.kind === 'computer', `changed: ${JSON.stringify(changed)}`);
+  // for installs that read the key from a file
+  const { key: secret, code, id } = await api('POST /api/test-servers', { body: { name: 'Server', issueKey: true } });
+  assert(secret.startsWith(`lla_${id}.`) && code === null, 'key');
+  assert(!('key' in (await api('GET /api/test-servers/:id', { id }))) && (await api('GET /api/test-servers')).length >= 2, 'list');
+  const poll = await asKey(secret.split('.').slice(0, 2).join('.'), 'POST', '/api/agent/poll', { instance: 'x' });
+  assert(poll.status === 400, `the key works, the empty report does not: ${poll.status}`);
+  for (const x of [s.id, id]) await api('DELETE /api/test-servers/:id', { id: x });
+});
+
 await step('keys and the rest', async () => {
   const k = await api('POST /api/tokens', { body: { name: 'x', siteIds: [site.id], expiresAt: '2090-01-01T00:00:00+03:00' } });
   await api('POST /api/tokens/:id/rotate', { id: k.id, body: { overlapSec: 60 } });

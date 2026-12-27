@@ -1,5 +1,7 @@
 import { and, asc, eq, sql, type SQL } from 'drizzle-orm';
 import type { db } from '../lib/db.js';
+import { keys, redis } from '../lib/redis.js';
+import type { JobRecord } from '../lib/test-servers.js';
 import { runs } from '../db/schema.js';
 
 /**
@@ -19,4 +21,24 @@ export function claimNext(on: Pick<typeof db, 'select' | 'update'>, workerId: st
     .update(runs)
     .set({ status: 'starting', workerId })
     .where(and(eq(runs.id, sql`(${next})`), eq(runs.status, 'queued')));
+}
+
+/**
+ * Reserves test servers for a run, all of them or none: the first of them gets shard `from`. The reservation ends by
+ * itself when the lead worker disappears, because only that one keeps it alive.
+ */
+export async function reserveTestServers(ids: string[], runId: string, from: number): Promise<boolean> {
+  for (const [i, id] of ids.entries()) {
+    const job: JobRecord = { runId, shard: from + i };
+    if ((await redis.set(keys.testServerJob(id), JSON.stringify(job), 'EX', 90, 'NX')) === 'OK') continue;
+    for (const taken of ids.slice(0, i)) await releaseTestServer(taken, runId);
+    return false;
+  }
+  return true;
+}
+
+/** Ends the reservation, unless the test server already works for another run. */
+export async function releaseTestServer(id: string, runId: string) {
+  const raw = await redis.get(keys.testServerJob(id));
+  if (raw && (JSON.parse(raw) as JobRecord).runId === runId) await redis.del(keys.testServerJob(id));
 }

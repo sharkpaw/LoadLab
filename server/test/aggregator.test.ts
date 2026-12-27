@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { Aggregator, Histo, sliceToWire, Timeline, type Bucket } from '../src/worker/aggregator';
+import { Aggregator, Histo, sliceToWire, Timeline, type Bucket, type Slice } from '../src/worker/aggregator';
 
 const T0 = Date.parse('2026-01-01T00:00:00.000Z');
 const iso = (ms: number) => new Date(T0 + ms).toISOString().replace('Z', '123Z');
@@ -201,4 +201,56 @@ test('live and final target breakdowns use merged histograms without inflating t
   for (const dim of ['target', 'tag']) {
     expect(live.find((s) => s.dimension === dim)).toMatchObject({ count: 2, fails: 1, errRate: 0.5, max: 120 });
   }
+});
+
+describe('test servers', () => {
+  const slice = (t: number, reqs: number, vus = 1): Slice => sliceToWire({ t, ts: 1_000_000 + t * 1000, reqs, fails: 0, iters: reqs, bytesIn: 0, bytesOut: 0, dropped: 0, checksFail: 0, vus, durations: Array(reqs).fill(10 * (vus + 1)) });
+
+  test('seconds that arrive after a lost connection complete the ones already shown', () => {
+    const out = new Map<number, Bucket>();
+    let calls = 0;
+    const tl = new Timeline(2, (b) => (calls++, out.set(b.t, b)), 100);
+    for (let t = 0; t < 20; t++) {
+      tl.add(0, slice(t, 5));
+      if (t < 3) tl.add(1, slice(t, 5));
+      tl.flush();
+    }
+    // the other one is silent; after a few seconds the chart goes on without it
+    expect(out.get(10)!.rps).toBe(5);
+    for (let t = 3; t < 20; t++) tl.add(1, slice(t, 5, 3));
+    tl.add(1, slice(10, 5, 3)); // once more
+    tl.flush(true);
+    expect([...out.values()].map((b) => b.rps)).toEqual(Array(20).fill(10));
+    expect(out.get(10)).toMatchObject({ vus: 4, p50: expect.closeTo(20, 0), p99: expect.closeTo(40, 0) });
+    expect(tl.window(5)!.rps).toBe(10);
+    expect(calls).toBeGreaterThan(20);
+  });
+
+  test('without that allowance late data is left out, as before', () => {
+    const out: Bucket[] = [];
+    const tl = new Timeline(2, (b) => out.push(b));
+    for (let t = 0; t < 10; t++) tl.add(0, slice(t, 5));
+    tl.flush();
+    tl.add(1, slice(0, 5));
+    tl.flush(true);
+    expect(out).toHaveLength(10);
+    expect(out[0].rps).toBe(5);
+  });
+
+  test('the connection time and the seconds in which requests were sent', () => {
+    const agg = new Aggregator(() => {});
+    agg.startMs = Date.parse('2026-01-01T00:00:00Z');
+    const line = (metric: string, at: number, value: number) => agg.line(JSON.stringify({ metric, type: 'Point', data: { time: new Date(agg.startMs! + at).toISOString(), value, tags: {} } }));
+    // sent one per second, but the site answered all of them at once
+    for (let i = 0; i < 5; i++) line('http_req_duration', 5000, 5000 - i * 1000);
+    expect(agg.peakSent()).toBe(1);
+    // sent together
+    for (let i = 0; i < 7; i++) line('http_req_duration', 6500 + i, 100);
+    expect(agg.peakSent()).toBe(7);
+    for (const ms of [20, 0, 0, 20]) line('http_req_connecting', 6000, ms);
+    expect(agg.summary(7, { rps: 0, vus: 0 }).network!.connectMs).toBeCloseTo(20, 0);
+    const lead = new Aggregator(() => {});
+    lead.mergeState(agg.exportState());
+    expect(lead.connect.n).toBe(2);
+  });
 });

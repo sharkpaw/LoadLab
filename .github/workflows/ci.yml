@@ -90,6 +90,36 @@ jobs:
           docker compose -f docker-compose.yml config --quiet
           docker compose -f docker-compose.managed.yml config --quiet
 
+  desktop:
+    name: Desktop app (macOS)
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Install dependencies
+        run: |
+          (cd server && bun install --frozen-lockfile)
+          (cd desktop && bun install --frozen-lockfile)
+
+      - name: Build
+        working-directory: desktop
+        run: bun run build
+
+      - name: Unit tests
+        working-directory: desktop
+        run: bun run test
+
+      - name: The bundled programs start
+        run: |
+          app=desktop/src-tauri/target/release/bundle/macos/LoadLab.app/Contents/MacOS
+          (echo '{"do":"settings","paused":false,"cores":1,"maxVus":null,"hosts":[]}'; sleep 5) \
+            | env -i K6_BIN="$PWD/$app/k6" WORK_DIR="$RUNNER_TEMP/runs" "$app/loadlab-agent" --stdio | grep -q '"connection":"unpaired"'
+
   e2e:
     name: End-to-end (Docker + k6)
     needs: checks
@@ -165,6 +195,19 @@ jobs:
           TARGET_URL: http://target-api:8080
           ADMIN_PASSWORD: ${{ env.SERVICE_PASSWORD_ADMIN }}
         run: bun test/e2e/webhooks.ts
+
+      - name: Test servers
+        working-directory: server
+        env:
+          BASE_URL: http://localhost:8080
+          TARGET_URL: http://target-api:8080
+          ADMIN_PASSWORD: ${{ env.SERVICE_PASSWORD_ADMIN }}
+        run: |
+          api=$(docker compose -f ../docker-compose.yml -f ../docker-compose.ci.yml ps -q loadlab)
+          export API_CONTAINER=$api
+          export AGENT_IMAGE=$(docker inspect -f '{{.Config.Image}}' $api)
+          export AGENT_NETWORK=$(docker inspect -f '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}}{{end}}' $api)
+          bun test/e2e/test-servers.ts
 
       - name: Unattended install
         env:

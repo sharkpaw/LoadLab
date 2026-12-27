@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LoadLab</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <main id="page" hidden>
+    <header>
+      <img src="logo.svg" alt="" width="40" height="40">
+      <div class="grow">
+        <h1 id="name"></h1>
+        <p id="state" role="status"><span class="dot"></span><span id="stateText"></span></p>
+      </div>
+      <button id="dashboard" class="primary" data-t="dashboard"></button>
+    </header>
+    <p id="error" class="note bad" role="alert" hidden></p>
+
+    <section id="connect">
+      <h2 data-t="connectTitle"></h2>
+      <p data-t="connectText"></p>
+      <form id="connectForm">
+        <label for="server" data-t="address"></label>
+        <input id="server" type="url" placeholder="https://" required autocomplete="off" autocapitalize="none" spellcheck="false">
+        <div id="signInRow" class="row">
+          <button type="button" id="signIn" data-t="signIn"></button>
+          <span class="muted small grow" data-t="signInHint"></span>
+        </div>
+        <label for="code" data-t="code"></label>
+        <input id="code" required placeholder="XXXX-XXXX-XXXX-XXXX" autocomplete="off" autocapitalize="characters" spellcheck="false">
+        <p id="invited" class="note" hidden></p>
+        <div class="row">
+          <button class="primary" type="submit" id="connectButton" data-t="connect"></button>
+          <button type="button" id="cancelInvite" data-t="cancel" hidden></button>
+        </div>
+      </form>
+    </section>
+
+    <section id="test" hidden>
+      <div class="row spread">
+        <div class="grow">
+          <h2 id="testName"></h2>
+          <p id="testSite" class="muted"></p>
+        </div>
+        <button id="stopTest" class="danger" data-t="stop"></button>
+      </div>
+      <progress id="progress" max="1" value="0"></progress>
+      <p id="testTime" class="muted small"></p>
+      <dl class="figures">
+        <div><dt data-t="users"></dt><dd id="vus"></dd></div>
+        <div><dt data-t="rate"></dt><dd id="rps"></dd></div>
+        <div><dt>p95</dt><dd id="p95"></dd></div>
+        <div><dt data-t="errors"></dt><dd id="errors"></dd></div>
+        <div><dt data-t="total"></dt><dd id="requests"></dd></div>
+        <div><dt data-t="k6cpu"></dt><dd id="cpu"></dd></div>
+      </dl>
+      <p id="offline" class="note warn" hidden></p>
+    </section>
+
+    <section id="wanted" hidden>
+      <h2 data-t="wantedTitle"></h2>
+      <p data-t="wantedText"></p>
+      <ul id="wantedList" class="list"></ul>
+    </section>
+
+    <section id="idle" hidden>
+      <div class="row spread">
+        <p id="idleText" class="grow"></p>
+        <button id="pause"></button>
+      </div>
+      <p id="last" class="muted small" hidden></p>
+    </section>
+
+    <section>
+      <h2 data-t="limits"></h2>
+      <label for="cores"><span data-t="cores"></span> <output id="coresText" for="cores"></output></label>
+      <input id="cores" type="range" min="1" step="1">
+      <label for="maxVus" data-t="maxUsers"></label>
+      <input id="maxVus" type="number" min="1" step="1" inputmode="numeric">
+      <p id="machine" class="muted small"></p>
+    </section>
+
+    <section>
+      <h2 data-t="hostsTitle"></h2>
+      <p data-t="hostsText"></p>
+      <ul id="hosts" class="list"></ul>
+      <form id="hostForm" class="row">
+        <input id="host" class="grow" placeholder="shop.example.com" required autocomplete="off" autocapitalize="none" spellcheck="false">
+        <button type="submit" data-t="allow"></button>
+      </form>
+      <label class="check"><input id="private" type="checkbox"> <span data-t="privateHost"></span></label>
+    </section>
+
+    <section id="linked" hidden>
+      <div class="row spread">
+        <p id="linkedText" class="grow"></p>
+        <button id="disconnect" class="danger" data-t="disconnect"></button>
+      </div>
+    </section>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

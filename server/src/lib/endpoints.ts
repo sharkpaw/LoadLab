@@ -1,13 +1,16 @@
 import { z } from 'zod';
 import type { Rule } from './access.js';
+import { EventsBodySchema, EventsReplySchema, PairBodySchema, PairReplySchema, PollBodySchema, PollReplySchema } from '../agent/protocol.js';
 import { GateSchema } from './gate.js';
 import * as r from './responses.js';
 import {
+  NewTestServerSchema,
   PlanConfigSchema,
   PlanInputSchema,
   RotateInputSchema,
   SiteInputSchema,
   StartInputSchema,
+  TestServerInputSchema,
   TokenInputSchema,
   WebhookInputSchema,
   WorkflowDefinitionSchema,
@@ -148,6 +151,21 @@ export const ENDPOINTS: Record<string, Endpoint> = {
   'POST /api/webhooks/:id/test': { ...manage, id: 'testWebhook', summary: 'Send a "ping"', response: r.Delivery },
   'GET /api/webhooks/:id/deliveries': { ...manage, id: 'listDeliveries', summary: 'The last 50 deliveries', response: z.array(r.Delivery) },
 
+  'GET /api/test-servers': { ...read, id: 'listTestServers', summary: 'Test servers: computers and other servers that run tests', response: z.array(r.TestServer) },
+  // a test server receives the headers, variables and datasets of the sites it tests
+  'POST /api/test-servers': {
+    ...admin,
+    id: 'createTestServer',
+    summary: 'Add a test server',
+    description: 'Answers with a one-time pairing code that is valid for 10 minutes, or with the permanent key if `issueKey` is set.',
+    body: NewTestServerSchema,
+    response: r.NewTestServer,
+  },
+  'GET /api/test-servers/:id': { ...read, id: 'getTestServer', summary: 'One test server', response: r.TestServer },
+  'PUT /api/test-servers/:id': { ...admin, id: 'updateTestServer', summary: 'Change name, location or labels', body: TestServerInputSchema.omit({ kind: true }).partial(), response: r.TestServer },
+  'POST /api/test-servers/:id/pairing': { ...admin, id: 'pairTestServer', summary: 'New pairing code for a test server that lost its key; the old key works until the code is used', response: r.NewTestServer },
+  'DELETE /api/test-servers/:id': { ...admin, id: 'deleteTestServer', summary: 'Revoke the key of a test server and remove it; a test that runs there ends', response: r.Ok },
+
   'GET /api/system': { ...read, allSites: true, id: 'getSystemStatus', summary: 'Workers, database, Redis and disk', response: r.Anything },
   'POST /api/system/cleanup': {
     ...admin,
@@ -169,6 +187,22 @@ export const ENDPOINTS: Record<string, Endpoint> = {
 export const OPEN_ENDPOINTS: Record<string, Omit<Endpoint, 'scope'>> = {
   'GET /api/health': { id: 'getHealth', summary: 'The process answers', response: r.Ok },
   'GET /api/ready': { id: 'getReadiness', summary: 'Requests can be served; 503 while Postgres or Redis is away', response: r.Ready },
+};
+
+/**
+ * What test servers call. They send their own key instead of an API key, and it is good for nothing else; only pairing
+ * works without one. See lib/gateway.ts.
+ */
+export const AGENT_ENDPOINTS: Record<string, Omit<Endpoint, 'scope'> & { open?: true }> = {
+  'POST /api/agent/pair': { id: 'agentPair', summary: 'Swap a one-time pairing code for a key', body: PairBodySchema, response: PairReplySchema, open: true },
+  'POST /api/agent/poll': { id: 'agentPoll', summary: 'Report the state of the machine and ask for work; waits up to 20 s for it', body: PollBodySchema, response: PollReplySchema },
+  'POST /api/agent/runs/:id/events': {
+    id: 'agentEvents',
+    summary: 'Send measurements and ask whether the test starts or stops',
+    description: 'A request can be repeated with the same `seq` when its answer was lost. 410: the run is over.',
+    body: EventsBodySchema,
+    response: EventsReplySchema,
+  },
 };
 
 /** The same rules for MCP tools; a client only sees the tools its key may call. */
@@ -199,4 +233,5 @@ export const MCP_TOOLS: Record<string, Rule> = {
   compare_runs: { scope: 'read' },
   get_site_benchmark: { scope: 'read' },
   get_system_status: { scope: 'read', allSites: true },
+  list_test_servers: { scope: 'read' },
 };

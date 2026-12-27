@@ -66,6 +66,7 @@ Planlara geçti/kaldı eşikleri (p95, p99, hata oranı, kontrol başarısı), o
 - Server-Sent Events ile canlı grafikler, adım bazında gecikme tablosu, durum kodları ve kullanıcıların hangi adımda takıldığı.
 - **Durdur** (kibar) ve **Zorla durdur**, kuyruktan iptal, tekrar çalıştırma.
 - Herhangi iki koşuyu ya da bir koşuyu sitenin referansıyla karşılaştırma.
+- **Test sunucuları:** Yükü kendi bilgisayarınızdan (masaüstü uygulaması) ya da başka bir sunucudan (tek Docker komutu) gönderin; birkaçını birlikte veya LoadLab ile beraber kullanın. Yalnızca LoadLab'e doğru bağlanırlar ve sonuçlarda yükün nereden geldiği görünür. Ayrıntılar: [Test sunucuları](docs/test-servers.md) (İngilizce).
 - **REST API:** panelin yaptığı her şey [OpenAPI](docs/openapi.json) belgesinde. Koşuya kendi kimliğinizi yazabilir, aynı isteği güvenle yineleyebilirsiniz (`Idempotency-Key`).
 - **Webhook'lar:** test başladığında, bittiğinde, başarısız olduğunda, veri sızdırdığında ya da referanstan yavaşladığında başka bir sisteme imzalı mesaj.
 
@@ -145,7 +146,7 @@ claude mcp add --transport http loadlab https://loadlab.ornek.com/mcp --header "
 
 Ne OAuth ne de header destekleyen istemciler `https://loadlab.ornek.com/mcp?token=ll_...` adresini kullanabilir; anahtar adresin içinde olduğu için adresi gizli tutun. OAuth için `PUBLIC_URL` HTTPS olmalıdır (düz HTTP yalnızca `localhost`'ta); kapatmak için `MCP_OAUTH=false`.
 
-25 araç sunulur: sayfa inceleme, workflow oluşturma/güncelleme/deneme, test planı taslağı, koşu sonuçları ve zaman serisi, koşu karşılaştırma, site benchmark'ı, sistem durumu. Ajanın oluşturduğu her şey **taslak** olarak *İnceleme bekleyen taslaklar* bölümüne düşer. MCP'nin testi doğrudan başlatabilmesi için `MCP_ALLOW_RUN=true` gerekir; bu varsayılan olarak kapalıdır.
+27 araç sunulur: sayfa inceleme, workflow oluşturma/güncelleme/deneme, test planı taslağı, koşu sonuçları ve zaman serisi, koşu karşılaştırma, site benchmark'ı, sistem durumu. Ajanın oluşturduğu her şey **taslak** olarak *İnceleme bekleyen taslaklar* bölümüne düşer. MCP'nin testi doğrudan başlatabilmesi için `MCP_ALLOW_RUN=true` gerekir; bu varsayılan olarak kapalıdır.
 
 Örnek istekler:
 - *"Mağazamın ana sayfasını incele; rastgele bir ürüne giren, %30'u giriş yapıp %10'u sepete ekleyen bir workflow taslağı oluştur ve deneme çalıştırmasıyla doğrula."*
@@ -159,14 +160,16 @@ Ne OAuth ne de header destekleyen istemciler `https://loadlab.ornek.com/mcp?toke
  YZ ajanı (MCP) ▶   │ kuyruk: Postgres (SKIP LOCKED) + Redis ile uyandırma
                      ▼
                worker ×N (Bun) ── k6 + runner.js ─────────▶ siteniz
-                     │ k6 JSON çıktısı (FIFO) → saniyelik kovalar, adım histogramları
+                     │ k6 JSON çıktısı → saniyelik kovalar, adım histogramları         ▲
+                     │                                                                 │
+                     │    başka yerdeki test sunucuları (api'ye HTTPS) ── k6 + runner.js ┘
                      ▼
                Postgres + Drizzle (siteler, workflow, plan, koşu, metrik, auth)
                Redis (canlı yayın, durdurma sinyali, oturum önbelleği, hız sınırı)
 ```
 
 - k6 her test için kod üretmez; workflow JSON'unu yorumlayan **tek bir genel script** çalıştırır (`server/k6/runner.js`).
-- Temiz ölçüm için her worker aynı anda tek test çalıştırır. Ölçeklemek için `WORKER_REPLICAS`'ı artırın: aynı anda daha çok test çalışır ya da tek bir test worker'lara bölünür (plandaki *Worker'lar* alanı). Aynı Postgres ve Redis'e erişebildiği sürece başka makinelerdeki worker'lar da katılabilir.
+- Temiz ölçüm için her worker aynı anda tek test çalıştırır. Ölçeklemek için `WORKER_REPLICAS`'ı artırın: aynı anda daha çok test çalışır ya da tek bir test worker'lara bölünür (plandaki *Worker'lar* alanı). Başka bilgisayarlar ve sunucular, Postgres ya da Redis'e erişmeden [test sunucusu](docs/test-servers.md) olarak katılır.
 - Worker k6'nın kendi CPU kullanımını izler; yük üreticisi doyduğunda ya da iterasyonlar düştüğünde uyarır.
 
 ## Güvenlik
@@ -177,6 +180,7 @@ Ne OAuth ne de header destekleyen istemciler `https://loadlab.ornek.com/mcp?toke
 - **Hedef güvenliği:** Testler yalnızca sitenin temel URL hostuna ve `allowedHosts` listesine gidebilir. Bu hem plan derlenirken hem de k6 çalışırken denetlenir. VU, hız ve süre `MAX_VUS`, `MAX_RATE`, `MAX_DURATION_SEC` ile sınırlıdır.
 - **Canlı sistemler:** Siteyi canlı olarak işaretlerseniz testleri varsayılan olarak yavaş, kısa ve salt okunur çalışır, istekler hata verince kendiliğinden durur ve sakin saatlerle sınırlanabilir. Ayrıntılar: [Test live systems safely](docs/managed-install.md#test-live-systems-safely) (İngilizce).
 - **MCP erişimi:** PKCE'li, açık onaylı ve token'ları `/mcp` kaynağına bağlı OAuth 2.1 ya da veritabanında yalnızca SHA-256 özeti tutulan, iptal edilebilir API anahtarları.
+- **Test sunucuları** yalnızca imzalı, derlenmiş testleri ve yalnızca sahibinin izin verdiği adreslere karşı çalıştırır; yerel ağlar varsayılan olarak kapalıdır. Ayrıntılar: [Test sunucuları](docs/test-servers.md#security) (İngilizce).
 - **API anahtarları** bir yetki taşır (`read`, `run`, `manage`, `admin`); belirli sitelerle ve bir bitiş tarihiyle sınırlanabilir. Ayrıntılar: [LoadLab'i başka bir sistemden yönetmek](docs/managed-install.md) (İngilizce).
 
 ### Yönetim komutları (sunucu terminali)
@@ -208,6 +212,7 @@ Tüm değişkenler açılışta [t3-env](https://github.com/t3-oss/t3-env) ve zo
 | `PUBLIC_URL` | `SERVICE_URL_LOADLAB` | Panelin dış adresi (çerezler, köken denetimi, MCP bağlantıları) |
 | `TRUSTED_ORIGINS` | — | Ek panel adresleri (virgülle) |
 | `TRUST_PROXY_HOPS` | `1` | API'nin önündeki ters vekil sayısı (doğrudan açıksa `0`) |
+| `TEST_SERVER_IMAGE` | sürüm imajı | *Test sunucusu ekle* ekranındaki komutta görünen imaj |
 | `WORKER_REPLICAS` | `1` | Worker sayısı: aynı anda çalışabilecek test sayısı ve tek bir testin en fazla kaç worker'a bölünebileceği |
 | `BROWSER_WORKER_REPLICAS` | `0` | Tarayıcı workflow'ları için Chromium'lu worker sayısı (`worker-browser` servisi; imaj yaklaşık 1 GB daha büyük, her tarayıcılı kullanıcı yaklaşık yarım CPU çekirdeği ve 200 MB ister) |
 | `MAX_BROWSER_VUS` | `5` | Bir testin kullanabileceği en fazla tarayıcılı kullanıcı |
@@ -247,6 +252,7 @@ Proje düzeni ve kurallar için: [AGENTS.md](AGENTS.md).
 | ✅ | İngilizce ve Türkçe arayüz |
 | ✅ | Coolify uyumlu compose, çok mimarili imajlar, uçtan uca testli CI |
 | ✅ | Dağıtık koşular (tek testi birden çok worker'a yaymak) |
+| ✅ | Test sunucuları: yükü başka bilgisayar ve sunuculardan gönderme, macOS masaüstü uygulaması |
 | ⬜ | Ön yüz metrikleri için tarayıcı seviyesinde adımlar (k6 browser) |
 | ✅ | Koşu sonucu, sızıntı ve gerileme için imzalı webhook'lar |
 | ⬜ | Slack ya da e-posta ile bildirim |

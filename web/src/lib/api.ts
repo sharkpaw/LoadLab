@@ -31,7 +31,7 @@ export const api = {
 
 export function errorText(e: unknown): string {
   if (e instanceof ApiError) {
-    const d = Array.isArray(e.details) ? '\n• ' + (e.details as string[]).join('\n• ') : '';
+    const d = Array.isArray(e.details) ? '\n• ' + (e.details as string[]).map(tServer).join('\n• ') : '';
     return tServer(e.message) + d;
   }
   return e instanceof Error ? e.message : String(e);

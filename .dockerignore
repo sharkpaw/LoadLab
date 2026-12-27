@@ -5,3 +5,4 @@ graft
 .env
 *.har
 secrets
+desktop

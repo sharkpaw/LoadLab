@@ -5,7 +5,8 @@ import { sql } from 'drizzle-orm';
 import { bigint, bigserial, boolean, check, index, integer, jsonb, pgTable, primaryKey, real, smallint, text, timestamp, uuid } from 'drizzle-orm/pg-core';
 import type { Reading } from '../worker/probe.js';
 import type { RunnerConfig } from '../lib/compiler.js';
-import type { PlanConfig, Safety, Target, WebhookEvent, WorkflowDefinition } from '../lib/schemas.js';
+import type { Report } from '../agent/protocol.js';
+import { TEST_SERVER_KINDS, type PlanConfig, type Safety, type Target, type WebhookEvent, type WorkflowDefinition } from '../lib/schemas.js';
 import { SCOPES } from '../lib/access.js';
 
 const createdAt = () => timestamp({ withTimezone: true }).notNull().defaultNow();
@@ -112,6 +113,11 @@ export const runs = pgTable(
     shards: integer().notNull().default(1),
     /** Runs browser workflows, so only workers with Chromium may take it (or its helper slots) */
     browser: boolean().notNull().default(false),
+    /** How many of the shards run on test servers; the others run on this server's workers */
+    testServerCount: integer().notNull().default(0),
+    /** The test servers: chosen in the plan, or picked by label when a worker takes the run */
+    testServerIds: uuid().array().notNull().default(sql`'{}'::uuid[]`),
+    testServerLabel: text(),
     summary: jsonb().$type<Record<string, any>>(),
     capacity: jsonb().$type<Record<string, any>>(),
     thresholdsPassed: boolean(),
@@ -228,6 +234,28 @@ export const webhookDeliveries = pgTable(
     index().on(t.nextAttemptAt).where(sql`status = 'pending'`),
     check('webhook_deliveries_status_check', sql`${t.status} IN ('pending', 'delivered', 'failed')`),
   ],
+);
+
+/** Computers and servers elsewhere that run tests for this LoadLab. They only ever connect to us (lib/test-servers.ts). */
+export const testServers = pgTable(
+  'test_servers',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    name: text().notNull(),
+    kind: text({ enum: TEST_SERVER_KINDS }).notNull(),
+    location: text().notNull().default(''),
+    labels: text().array().notNull().default(sql`'{}'::text[]`),
+    /** null until it has been paired */
+    keyHash: text(),
+    /** One-time code; it is gone after its first use */
+    pairHash: text().unique(),
+    pairExpiresAt: timestamp({ withTimezone: true }),
+    /** What it last said about itself */
+    info: jsonb().$type<Partial<Report>>().notNull().default({}),
+    lastSeenAt: timestamp({ withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [check('test_servers_kind_check', sql`${t.kind} IN ('computer', 'server')`)],
 );
 
 export const settings = pgTable('settings', {

@@ -9,6 +9,7 @@ import { fmtDuration, fmtNum } from '../lib/format';
 import { Alert, Badge, Button, Card, Field, Input, Loading, NumberInput, PageHeader, Select, StatusBadge, Toggle, useLoad, useToast } from '../components/ui';
 import { useConfirmStart } from '../components/StartConfirm';
 import { PROFILE_DEFAULTS, ProfileEditor, type Profile } from '../components/ProfileEditor';
+import { RunOnEditor, type RunOn } from '../components/RunOnEditor';
 import { RunTable } from '../components/RunTable';
 import type { Safety } from '../components/SafetyEditor';
 import type { Site } from '../components/SiteForm';
@@ -18,7 +19,7 @@ interface PlanCfg {
   profile: Profile;
   thresholds: { p95Ms?: number; p99Ms?: number; errorRate?: number; checksRate?: number };
   autoStop: { enabled: boolean; p95Ms?: number; errorRate?: number; windowSec: number; graceSec: number };
-  options: { httpTimeoutSec?: number; insecureSkipTLSVerify?: boolean; userAgent?: string; gracefulStopSec?: number; workers?: number; browserVus?: number };
+  options: { httpTimeoutSec?: number; insecureSkipTLSVerify?: boolean; userAgent?: string; gracefulStopSec?: number; workers?: number; browserVus?: number; runOn?: RunOn };
 }
 
 const EMPTY: PlanCfg = {
@@ -194,7 +195,7 @@ export default function PlanEditorPage({ me }: { me: Me }) {
       )}
 
       <div className="grid gap-4 xl:grid-cols-3">
-        <div className="space-y-4 xl:col-span-2">
+        <div className="min-w-0 space-y-4 xl:col-span-2">
           <Card title={t('General')}>
             <div className="grid gap-3 md:grid-cols-2">
               <Field label={t('Plan name')}>
@@ -269,7 +270,7 @@ export default function PlanEditorPage({ me }: { me: Me }) {
           </Card>
         </div>
 
-        <div className="space-y-4">
+        <div className="min-w-0 space-y-4">
           <Card title={t('Summary')}>
             {preview?.ok ? (
               <dl className="grid grid-cols-2 gap-y-2 text-sm">
@@ -279,12 +280,18 @@ export default function PlanEditorPage({ me }: { me: Me }) {
                 <dd>{fmtDuration(preview.meta.estDurationSec)}</dd>
                 <dt className="text-ink-3">{t('Peak VUs')}</dt>
                 <dd className="tabular">{fmtNum(preview.meta.peakVus)}</dd>
-                {preview.meta.shards > 1 && (
+                {preview.meta.shards - preview.meta.testServers > 1 && (
                   <>
                     <dt className="text-ink-3">{t('Workers')}</dt>
-                    <dd className={preview.meta.shards > preview.workersOnline ? 'text-bad' : ''}>
-                      {t('{n} (of {online} online)', { n: preview.meta.shards, online: preview.workersOnline })}
+                    <dd className={preview.meta.shards - preview.meta.testServers > preview.workersOnline ? 'text-bad' : ''}>
+                      {t('{n} (of {online} online)', { n: preview.meta.shards - preview.meta.testServers, online: preview.workersOnline })}
                     </dd>
+                  </>
+                )}
+                {preview.meta.testServers > 0 && (
+                  <>
+                    <dt className="text-ink-3">{t('Test servers')}</dt>
+                    <dd className={preview.placement.length ? 'text-bad' : ''}>{preview.meta.testServers}</dd>
                   </>
                 )}
                 {preview.meta.browserVus > 0 && (
@@ -305,6 +312,16 @@ export default function PlanEditorPage({ me }: { me: Me }) {
             ) : (
               <p className="text-sm text-ink-3">{t('A summary appears here once a site, at least one workflow and a profile are selected.')}</p>
             )}
+          </Card>
+
+          <Card title={t('Where it runs')}>
+            <RunOnEditor
+              value={cfg.options.runOn}
+              workers={cfg.options.workers}
+              onChange={(runOn, workers) => upd({ options: { ...cfg.options, runOn, workers } })}
+              problems={preview?.placement ?? []}
+              workersOnline={preview?.workersOnline}
+            />
           </Card>
 
           <Card title={t('Pass/fail thresholds')} actions={<span className="text-xs text-ink-3">{t('pass / fail')}</span>}>
@@ -360,12 +377,6 @@ export default function PlanEditorPage({ me }: { me: Me }) {
                   <NumberInput value={cfg.options.gracefulStopSec} onChange={(v) => upd({ options: { ...cfg.options, gracefulStopSec: v } })} placeholder="10" />
                 </Field>
               </div>
-              <Field
-                label={t('Workers')}
-                hint={t('Split the test across several workers; each sends an equal share of the VUs and rate. Use it when one worker’s CPU is the limit. {online} online.', { online: preview?.workersOnline ?? '?' })}
-              >
-                <NumberInput min={1} max={32} value={cfg.options.workers} onChange={(v) => upd({ options: { ...cfg.options, workers: v && v > 1 ? v : undefined } })} placeholder="1" />
-              </Field>
               {preview?.flows?.some((f: any) => f.engine === 'browser') && preview.flows.some((f: any) => f.engine !== 'browser') && (
                 <Field
                   label={t('Browser VUs')}

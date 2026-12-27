@@ -7,6 +7,7 @@ import { config } from './config.js';
 import { db } from './db.js';
 import { HttpError } from './errors.js';
 import { evaluateGate, GateSchema } from './gate.js';
+import { differentPlaces } from './origin.js';
 import { checkWebhookUrl, postWebhook } from './outbound.js';
 import { formatZodError, WebhookInputSchema, type WebhookEvent } from './schemas.js';
 import { getSite } from './services.js';
@@ -152,7 +153,7 @@ async function findRegression(run: RunRow) {
     .select({ id: runs.id, summary: runs.summary })
     .from(runs)
     .where(and(eq(runs.siteId, run.siteId), eq(runs.planId, run.planId), eq(runs.isBaseline, true), eq(runs.status, 'completed'), ne(runs.id, run.id)));
-  if (!base?.summary?.requests) return null;
+  if (!base?.summary?.requests || differentPlaces(base.summary, run.summary)) return null;
   // a site without a resource probe has no CPU or memory values; that is no regression
   const checks = evaluateGate(base.summary, run.summary, GateSchema.parse({})).checks.filter((c) => !c.passed && !c.missing);
   return checks.length ? { baselineId: base.id, checks: checks.map(({ key, reference, current, limit, delta }) => ({ key, reference, current, limit, delta })) } : null;

@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "LoadLab API",
-    "version": "1.0.0",
+    "version": "0.4.0",
     "description": "Send an API key as `Authorization: Bearer ll_…`. Scopes, from least to most: `read`, `run`, `manage`, `admin`; each includes the ones before it. Objects can get new fields at any time. Guide: docs/managed-install.md",
     "license": {
       "name": "Apache-2.0",
@@ -3453,6 +3453,381 @@
         }
       }
     },
+    "/api/test-servers": {
+      "get": {
+        "operationId": "listTestServers",
+        "tags": [
+          "Test servers"
+        ],
+        "summary": "Test servers: computers and other servers that run tests",
+        "description": "Needs the `read` scope.",
+        "x-scope": "read",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/TestServer"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unknown, revoked or expired key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key lacks the scope or is limited to other sites",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "createTestServer",
+        "tags": [
+          "Test servers"
+        ],
+        "summary": "Add a test server",
+        "description": "Answers with a one-time pairing code that is valid for 10 minutes, or with the permanent key if `issueKey` is set.\n\nNeeds the `admin` scope and a key for all sites.",
+        "x-scope": "admin",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTestServerBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewTestServer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request does not match, or breaks a limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unknown, revoked or expired key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key lacks the scope or is limited to other sites",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/test-servers/{id}": {
+      "get": {
+        "operationId": "getTestServer",
+        "tags": [
+          "Test servers"
+        ],
+        "summary": "One test server",
+        "description": "Needs the `read` scope.",
+        "x-scope": "read",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestServer"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unknown, revoked or expired key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key lacks the scope or is limited to other sites",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible for this key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "updateTestServer",
+        "tags": [
+          "Test servers"
+        ],
+        "summary": "Change name, location or labels",
+        "description": "Needs the `admin` scope and a key for all sites.",
+        "x-scope": "admin",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateTestServerBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestServer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request does not match, or breaks a limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unknown, revoked or expired key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key lacks the scope or is limited to other sites",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible for this key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteTestServer",
+        "tags": [
+          "Test servers"
+        ],
+        "summary": "Revoke the key of a test server and remove it; a test that runs there ends",
+        "description": "Needs the `admin` scope and a key for all sites.",
+        "x-scope": "admin",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unknown, revoked or expired key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key lacks the scope or is limited to other sites",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible for this key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/test-servers/{id}/pairing": {
+      "post": {
+        "operationId": "pairTestServer",
+        "tags": [
+          "Test servers"
+        ],
+        "summary": "New pairing code for a test server that lost its key; the old key works until the code is used",
+        "description": "Needs the `admin` scope and a key for all sites.",
+        "x-scope": "admin",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewTestServer"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unknown, revoked or expired key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key lacks the scope or is limited to other sites",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible for this key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/system": {
       "get": {
         "operationId": "getSystemStatus",
@@ -3915,6 +4290,161 @@
           }
         }
       }
+    },
+    "/api/agent/pair": {
+      "post": {
+        "operationId": "agentPair",
+        "tags": [
+          "Test server gateway"
+        ],
+        "summary": "Swap a one-time pairing code for a key",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentPairBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentPairResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request does not match, or breaks a limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/agent/poll": {
+      "post": {
+        "operationId": "agentPoll",
+        "tags": [
+          "Test server gateway"
+        ],
+        "summary": "Report the state of the machine and ask for work; waits up to 20 s for it",
+        "security": [
+          {
+            "testServerKey": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentPollBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentPollResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request does not match, or breaks a limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/agent/runs/{id}/events": {
+      "post": {
+        "operationId": "agentEvents",
+        "tags": [
+          "Test server gateway"
+        ],
+        "summary": "Send measurements and ask whether the test starts or stops",
+        "description": "A request can be repeated with the same `seq` when its answer was lost. 410: the run is over.",
+        "security": [
+          {
+            "testServerKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentEventsBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentEventsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request does not match, or breaks a limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible for this key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -3922,6 +4452,11 @@
       "apiKey": {
         "type": "http",
         "scheme": "bearer"
+      },
+      "testServerKey": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Key of a test server; it works for the test server gateway only"
       }
     },
     "schemas": {
@@ -3966,6 +4501,1823 @@
           "siteIds"
         ],
         "additionalProperties": {}
+      },
+      "AgentEventsBody": {
+        "type": "object",
+        "properties": {
+          "instance": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 64
+          },
+          "seq": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "messages": {
+            "maxItems": 200,
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "k": {
+                      "type": "string",
+                      "const": "ready"
+                    }
+                  },
+                  "required": [
+                    "k"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "k": {
+                      "type": "string",
+                      "const": "slices"
+                    },
+                    "cpu": {
+                      "anyOf": [
+                        {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1000000000000
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "slices": {
+                      "maxItems": 300,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "t": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 200000
+                          },
+                          "ts": {
+                            "type": "number"
+                          },
+                          "reqs": {
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 1000000000000000
+                          },
+                          "fails": {
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 1000000000000000
+                          },
+                          "iters": {
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 1000000000000000
+                          },
+                          "bytesIn": {
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 1000000000000000
+                          },
+                          "bytesOut": {
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 1000000000000000
+                          },
+                          "dropped": {
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 1000000000000000
+                          },
+                          "checksFail": {
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 1000000000000000
+                          },
+                          "vus": {
+                            "anyOf": [
+                              {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 1000000000000000
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "h": {
+                            "type": "object",
+                            "properties": {
+                              "b": {
+                                "maxItems": 5000,
+                                "type": "array",
+                                "items": {
+                                  "type": "array",
+                                  "prefixItems": [
+                                    {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 5000
+                                    },
+                                    {
+                                      "type": "number",
+                                      "minimum": 0,
+                                      "maximum": 1000000000000000
+                                    }
+                                  ],
+                                  "items": false,
+                                  "minItems": 2,
+                                  "maxItems": 2
+                                }
+                              },
+                              "n": {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 1000000000000000
+                              },
+                              "sum": {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 1000000000000
+                              },
+                              "min": {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 1000000000000
+                              },
+                              "max": {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 1000000000000
+                              }
+                            },
+                            "required": [
+                              "b",
+                              "n",
+                              "sum",
+                              "min",
+                              "max"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": [
+                          "t",
+                          "ts",
+                          "reqs",
+                          "fails",
+                          "iters",
+                          "bytesIn",
+                          "bytesOut",
+                          "dropped",
+                          "checksFail",
+                          "vus",
+                          "h"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "k",
+                    "cpu",
+                    "slices"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "k": {
+                      "type": "string",
+                      "const": "state"
+                    },
+                    "state": {
+                      "type": "object",
+                      "properties": {
+                        "total": {
+                          "type": "object",
+                          "properties": {
+                            "b": {
+                              "maxItems": 5000,
+                              "type": "array",
+                              "items": {
+                                "type": "array",
+                                "prefixItems": [
+                                  {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 5000
+                                  },
+                                  {
+                                    "type": "number",
+                                    "minimum": 0,
+                                    "maximum": 1000000000000000
+                                  }
+                                ],
+                                "items": false,
+                                "minItems": 2,
+                                "maxItems": 2
+                              }
+                            },
+                            "n": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1000000000000000
+                            },
+                            "sum": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1000000000000
+                            },
+                            "min": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1000000000000
+                            },
+                            "max": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1000000000000
+                            }
+                          },
+                          "required": [
+                            "b",
+                            "n",
+                            "sum",
+                            "min",
+                            "max"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "reqs": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1000000000000000
+                        },
+                        "fails": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1000000000000000
+                        },
+                        "iters": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1000000000000000
+                        },
+                        "dropped": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1000000000000000
+                        },
+                        "bytesIn": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1000000000000000
+                        },
+                        "bytesOut": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1000000000000000
+                        },
+                        "maxVus": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1000000000000000
+                        },
+                        "steps": {
+                          "maxItems": 5000,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "dimension": {
+                                "type": "string",
+                                "enum": [
+                                  "target",
+                                  "tag"
+                                ]
+                              },
+                              "flow": {
+                                "type": "string"
+                              },
+                              "step": {
+                                "type": "string"
+                              },
+                              "h": {
+                                "type": "object",
+                                "properties": {
+                                  "b": {
+                                    "maxItems": 5000,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "array",
+                                      "prefixItems": [
+                                        {
+                                          "type": "integer",
+                                          "minimum": 0,
+                                          "maximum": 5000
+                                        },
+                                        {
+                                          "type": "number",
+                                          "minimum": 0,
+                                          "maximum": 1000000000000000
+                                        }
+                                      ],
+                                      "items": false,
+                                      "minItems": 2,
+                                      "maxItems": 2
+                                    }
+                                  },
+                                  "n": {
+                                    "type": "number",
+                                    "minimum": 0,
+                                    "maximum": 1000000000000000
+                                  },
+                                  "sum": {
+                                    "type": "number",
+                                    "minimum": 0,
+                                    "maximum": 1000000000000
+                                  },
+                                  "min": {
+                                    "type": "number",
+                                    "minimum": 0,
+                                    "maximum": 1000000000000
+                                  },
+                                  "max": {
+                                    "type": "number",
+                                    "minimum": 0,
+                                    "maximum": 1000000000000
+                                  }
+                                },
+                                "required": [
+                                  "b",
+                                  "n",
+                                  "sum",
+                                  "min",
+                                  "max"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "fails": {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 1000000000000000
+                              }
+                            },
+                            "required": [
+                              "flow",
+                              "step",
+                              "h",
+                              "fails"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "flows": {
+                          "maxItems": 500,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string"
+                              },
+                              "completed": {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 1000000000000000
+                              },
+                              "aborted": {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 1000000000000000
+                              },
+                              "h": {
+                                "type": "object",
+                                "properties": {
+                                  "b": {
+                                    "maxItems": 5000,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "array",
+                                      "prefixItems": [
+                                        {
+                                          "type": "integer",
+                                          "minimum": 0,
+                                          "maximum": 5000
+                                        },
+                                        {
+                                          "type": "number",
+                                          "minimum": 0,
+                                          "maximum": 1000000000000000
+                                        }
+                                      ],
+                                      "items": false,
+                                      "minItems": 2,
+                                      "maxItems": 2
+                                    }
+                                  },
+                                  "n": {
+                                    "type": "number",
+                                    "minimum": 0,
+                                    "maximum": 1000000000000000
+                                  },
+                                  "sum": {
+                                    "type": "number",
+                                    "minimum": 0,
+                                    "maximum": 1000000000000
+                                  },
+                                  "min": {
+                                    "type": "number",
+                                    "minimum": 0,
+                                    "maximum": 1000000000000
+                                  },
+                                  "max": {
+                                    "type": "number",
+                                    "minimum": 0,
+                                    "maximum": 1000000000000
+                                  }
+                                },
+                                "required": [
+                                  "b",
+                                  "n",
+                                  "sum",
+                                  "min",
+                                  "max"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "completed",
+                              "aborted",
+                              "h"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "statuses": {
+                          "maxItems": 2000,
+                          "type": "array",
+                          "items": {
+                            "type": "array",
+                            "prefixItems": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 1000000000000000
+                              }
+                            ],
+                            "items": false,
+                            "minItems": 2,
+                            "maxItems": 2
+                          }
+                        },
+                        "errorCodes": {
+                          "maxItems": 2000,
+                          "type": "array",
+                          "items": {
+                            "type": "array",
+                            "prefixItems": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 1000000000000000
+                              }
+                            ],
+                            "items": false,
+                            "minItems": 2,
+                            "maxItems": 2
+                          }
+                        },
+                        "checks": {
+                          "maxItems": 5000,
+                          "type": "array",
+                          "items": {
+                            "type": "array",
+                            "prefixItems": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "pass": {
+                                    "type": "number",
+                                    "minimum": 0,
+                                    "maximum": 1000000000000000
+                                  },
+                                  "fail": {
+                                    "type": "number",
+                                    "minimum": 0,
+                                    "maximum": 1000000000000000
+                                  }
+                                },
+                                "required": [
+                                  "pass",
+                                  "fail"
+                                ],
+                                "additionalProperties": false
+                              }
+                            ],
+                            "items": false,
+                            "minItems": 2,
+                            "maxItems": 2
+                          }
+                        },
+                        "abortSteps": {
+                          "maxItems": 2000,
+                          "type": "array",
+                          "items": {
+                            "type": "array",
+                            "prefixItems": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 1000000000000000
+                              }
+                            ],
+                            "items": false,
+                            "minItems": 2,
+                            "maxItems": 2
+                          }
+                        },
+                        "blocked": {
+                          "maxItems": 2000,
+                          "type": "array",
+                          "items": {
+                            "type": "array",
+                            "prefixItems": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 1000000000000000
+                              }
+                            ],
+                            "items": false,
+                            "minItems": 2,
+                            "maxItems": 2
+                          }
+                        },
+                        "connect": {
+                          "type": "object",
+                          "properties": {
+                            "b": {
+                              "maxItems": 5000,
+                              "type": "array",
+                              "items": {
+                                "type": "array",
+                                "prefixItems": [
+                                  {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 5000
+                                  },
+                                  {
+                                    "type": "number",
+                                    "minimum": 0,
+                                    "maximum": 1000000000000000
+                                  }
+                                ],
+                                "items": false,
+                                "minItems": 2,
+                                "maxItems": 2
+                              }
+                            },
+                            "n": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1000000000000000
+                            },
+                            "sum": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1000000000000
+                            },
+                            "min": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1000000000000
+                            },
+                            "max": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1000000000000
+                            }
+                          },
+                          "required": [
+                            "b",
+                            "n",
+                            "sum",
+                            "min",
+                            "max"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "total",
+                        "reqs",
+                        "fails",
+                        "iters",
+                        "dropped",
+                        "bytesIn",
+                        "bytesOut",
+                        "maxVus",
+                        "steps",
+                        "flows",
+                        "statuses",
+                        "errorCodes",
+                        "checks",
+                        "abortSteps",
+                        "blocked"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "k",
+                    "state"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "k": {
+                      "type": "string",
+                      "const": "log"
+                    },
+                    "line": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "k",
+                    "line"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "k": {
+                      "type": "string",
+                      "const": "debug"
+                    },
+                    "entry": {
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string"
+                      },
+                      "additionalProperties": {}
+                    }
+                  },
+                  "required": [
+                    "k",
+                    "entry"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "k": {
+                      "type": "string",
+                      "const": "isolation"
+                    },
+                    "event": {
+                      "type": "object",
+                      "properties": {
+                        "target": {
+                          "type": "string"
+                        },
+                        "foreign": {
+                          "type": "string"
+                        },
+                        "flow": {
+                          "type": "string"
+                        },
+                        "step": {
+                          "type": "string"
+                        },
+                        "method": {
+                          "type": "string"
+                        },
+                        "vu": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1000000000000000
+                        },
+                        "iteration": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1000000000000000
+                        }
+                      },
+                      "required": [
+                        "target",
+                        "foreign",
+                        "flow",
+                        "step",
+                        "method",
+                        "vu",
+                        "iteration"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "k",
+                    "event"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "k": {
+                      "type": "string",
+                      "const": "final"
+                    },
+                    "result": {
+                      "type": "object",
+                      "properties": {
+                        "isolation": {
+                          "type": "object",
+                          "properties": {
+                            "target": {
+                              "type": "string"
+                            },
+                            "foreign": {
+                              "type": "string"
+                            },
+                            "flow": {
+                              "type": "string"
+                            },
+                            "step": {
+                              "type": "string"
+                            },
+                            "method": {
+                              "type": "string"
+                            },
+                            "vu": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1000000000000000
+                            },
+                            "iteration": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1000000000000000
+                            }
+                          },
+                          "required": [
+                            "target",
+                            "foreign",
+                            "flow",
+                            "step",
+                            "method",
+                            "vu",
+                            "iteration"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "exitCode": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "failed": {
+                          "type": "boolean"
+                        },
+                        "error": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "requests": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1000000000000000
+                        },
+                        "thresholds": {
+                          "maxItems": 100,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "metric": {
+                                "type": "string"
+                              },
+                              "expr": {
+                                "type": "string"
+                              },
+                              "ok": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "metric",
+                              "expr",
+                              "ok"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "iteration": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "avg": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 1000000000000
+                                },
+                                "p95": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 1000000000000
+                                },
+                                "count": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 1000000000000000
+                                }
+                              },
+                              "required": [
+                                "avg",
+                                "p95",
+                                "count"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "generator": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "maxCpuPct": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number",
+                                      "minimum": 0,
+                                      "maximum": 1000000000000
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "avgCpuPct": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number",
+                                      "minimum": 0,
+                                      "maximum": 1000000000000
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "maxRssBytes": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 1000000000000000
+                                },
+                                "cores": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 4096
+                                },
+                                "saturated": {
+                                  "type": "boolean"
+                                },
+                                "machineCpuPct": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number",
+                                      "minimum": 0,
+                                      "maximum": 1000000000000
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "maxCpuPct",
+                                "avgCpuPct",
+                                "maxRssBytes",
+                                "cores",
+                                "saturated",
+                                "machineCpuPct"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "warnings": {
+                          "maxItems": 20,
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "logs": {
+                          "maxItems": 100,
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "state": {
+                          "type": "object",
+                          "properties": {
+                            "total": {
+                              "type": "object",
+                              "properties": {
+                                "b": {
+                                  "maxItems": 5000,
+                                  "type": "array",
+                                  "items": {
+                                    "type": "array",
+                                    "prefixItems": [
+                                      {
+                                        "type": "integer",
+                                        "minimum": 0,
+                                        "maximum": 5000
+                                      },
+                                      {
+                                        "type": "number",
+                                        "minimum": 0,
+                                        "maximum": 1000000000000000
+                                      }
+                                    ],
+                                    "items": false,
+                                    "minItems": 2,
+                                    "maxItems": 2
+                                  }
+                                },
+                                "n": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 1000000000000000
+                                },
+                                "sum": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 1000000000000
+                                },
+                                "min": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 1000000000000
+                                },
+                                "max": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 1000000000000
+                                }
+                              },
+                              "required": [
+                                "b",
+                                "n",
+                                "sum",
+                                "min",
+                                "max"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "reqs": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1000000000000000
+                            },
+                            "fails": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1000000000000000
+                            },
+                            "iters": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1000000000000000
+                            },
+                            "dropped": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1000000000000000
+                            },
+                            "bytesIn": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1000000000000000
+                            },
+                            "bytesOut": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1000000000000000
+                            },
+                            "maxVus": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1000000000000000
+                            },
+                            "steps": {
+                              "maxItems": 5000,
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "dimension": {
+                                    "type": "string",
+                                    "enum": [
+                                      "target",
+                                      "tag"
+                                    ]
+                                  },
+                                  "flow": {
+                                    "type": "string"
+                                  },
+                                  "step": {
+                                    "type": "string"
+                                  },
+                                  "h": {
+                                    "type": "object",
+                                    "properties": {
+                                      "b": {
+                                        "maxItems": 5000,
+                                        "type": "array",
+                                        "items": {
+                                          "type": "array",
+                                          "prefixItems": [
+                                            {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 5000
+                                            },
+                                            {
+                                              "type": "number",
+                                              "minimum": 0,
+                                              "maximum": 1000000000000000
+                                            }
+                                          ],
+                                          "items": false,
+                                          "minItems": 2,
+                                          "maxItems": 2
+                                        }
+                                      },
+                                      "n": {
+                                        "type": "number",
+                                        "minimum": 0,
+                                        "maximum": 1000000000000000
+                                      },
+                                      "sum": {
+                                        "type": "number",
+                                        "minimum": 0,
+                                        "maximum": 1000000000000
+                                      },
+                                      "min": {
+                                        "type": "number",
+                                        "minimum": 0,
+                                        "maximum": 1000000000000
+                                      },
+                                      "max": {
+                                        "type": "number",
+                                        "minimum": 0,
+                                        "maximum": 1000000000000
+                                      }
+                                    },
+                                    "required": [
+                                      "b",
+                                      "n",
+                                      "sum",
+                                      "min",
+                                      "max"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "fails": {
+                                    "type": "number",
+                                    "minimum": 0,
+                                    "maximum": 1000000000000000
+                                  }
+                                },
+                                "required": [
+                                  "flow",
+                                  "step",
+                                  "h",
+                                  "fails"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "flows": {
+                              "maxItems": 500,
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "name": {
+                                    "type": "string"
+                                  },
+                                  "completed": {
+                                    "type": "number",
+                                    "minimum": 0,
+                                    "maximum": 1000000000000000
+                                  },
+                                  "aborted": {
+                                    "type": "number",
+                                    "minimum": 0,
+                                    "maximum": 1000000000000000
+                                  },
+                                  "h": {
+                                    "type": "object",
+                                    "properties": {
+                                      "b": {
+                                        "maxItems": 5000,
+                                        "type": "array",
+                                        "items": {
+                                          "type": "array",
+                                          "prefixItems": [
+                                            {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 5000
+                                            },
+                                            {
+                                              "type": "number",
+                                              "minimum": 0,
+                                              "maximum": 1000000000000000
+                                            }
+                                          ],
+                                          "items": false,
+                                          "minItems": 2,
+                                          "maxItems": 2
+                                        }
+                                      },
+                                      "n": {
+                                        "type": "number",
+                                        "minimum": 0,
+                                        "maximum": 1000000000000000
+                                      },
+                                      "sum": {
+                                        "type": "number",
+                                        "minimum": 0,
+                                        "maximum": 1000000000000
+                                      },
+                                      "min": {
+                                        "type": "number",
+                                        "minimum": 0,
+                                        "maximum": 1000000000000
+                                      },
+                                      "max": {
+                                        "type": "number",
+                                        "minimum": 0,
+                                        "maximum": 1000000000000
+                                      }
+                                    },
+                                    "required": [
+                                      "b",
+                                      "n",
+                                      "sum",
+                                      "min",
+                                      "max"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "required": [
+                                  "name",
+                                  "completed",
+                                  "aborted",
+                                  "h"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "statuses": {
+                              "maxItems": 2000,
+                              "type": "array",
+                              "items": {
+                                "type": "array",
+                                "prefixItems": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "number",
+                                    "minimum": 0,
+                                    "maximum": 1000000000000000
+                                  }
+                                ],
+                                "items": false,
+                                "minItems": 2,
+                                "maxItems": 2
+                              }
+                            },
+                            "errorCodes": {
+                              "maxItems": 2000,
+                              "type": "array",
+                              "items": {
+                                "type": "array",
+                                "prefixItems": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "number",
+                                    "minimum": 0,
+                                    "maximum": 1000000000000000
+                                  }
+                                ],
+                                "items": false,
+                                "minItems": 2,
+                                "maxItems": 2
+                              }
+                            },
+                            "checks": {
+                              "maxItems": 5000,
+                              "type": "array",
+                              "items": {
+                                "type": "array",
+                                "prefixItems": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "pass": {
+                                        "type": "number",
+                                        "minimum": 0,
+                                        "maximum": 1000000000000000
+                                      },
+                                      "fail": {
+                                        "type": "number",
+                                        "minimum": 0,
+                                        "maximum": 1000000000000000
+                                      }
+                                    },
+                                    "required": [
+                                      "pass",
+                                      "fail"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                ],
+                                "items": false,
+                                "minItems": 2,
+                                "maxItems": 2
+                              }
+                            },
+                            "abortSteps": {
+                              "maxItems": 2000,
+                              "type": "array",
+                              "items": {
+                                "type": "array",
+                                "prefixItems": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "number",
+                                    "minimum": 0,
+                                    "maximum": 1000000000000000
+                                  }
+                                ],
+                                "items": false,
+                                "minItems": 2,
+                                "maxItems": 2
+                              }
+                            },
+                            "blocked": {
+                              "maxItems": 2000,
+                              "type": "array",
+                              "items": {
+                                "type": "array",
+                                "prefixItems": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "number",
+                                    "minimum": 0,
+                                    "maximum": 1000000000000000
+                                  }
+                                ],
+                                "items": false,
+                                "minItems": 2,
+                                "maxItems": 2
+                              }
+                            },
+                            "connect": {
+                              "type": "object",
+                              "properties": {
+                                "b": {
+                                  "maxItems": 5000,
+                                  "type": "array",
+                                  "items": {
+                                    "type": "array",
+                                    "prefixItems": [
+                                      {
+                                        "type": "integer",
+                                        "minimum": 0,
+                                        "maximum": 5000
+                                      },
+                                      {
+                                        "type": "number",
+                                        "minimum": 0,
+                                        "maximum": 1000000000000000
+                                      }
+                                    ],
+                                    "items": false,
+                                    "minItems": 2,
+                                    "maxItems": 2
+                                  }
+                                },
+                                "n": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 1000000000000000
+                                },
+                                "sum": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 1000000000000
+                                },
+                                "min": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 1000000000000
+                                },
+                                "max": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 1000000000000
+                                }
+                              },
+                              "required": [
+                                "b",
+                                "n",
+                                "sum",
+                                "min",
+                                "max"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "required": [
+                            "total",
+                            "reqs",
+                            "fails",
+                            "iters",
+                            "dropped",
+                            "bytesIn",
+                            "bytesOut",
+                            "maxVus",
+                            "steps",
+                            "flows",
+                            "statuses",
+                            "errorCodes",
+                            "checks",
+                            "abortSteps",
+                            "blocked"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "exitCode",
+                        "failed",
+                        "error",
+                        "requests",
+                        "thresholds",
+                        "iteration",
+                        "generator",
+                        "warnings",
+                        "logs",
+                        "state"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "k",
+                    "result"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          }
+        },
+        "required": [
+          "instance",
+          "seq",
+          "messages"
+        ],
+        "additionalProperties": false
+      },
+      "AgentEventsResponse": {
+        "type": "object",
+        "properties": {
+          "stop": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "stop",
+                  "kill"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "goIn": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "stop",
+          "goIn"
+        ]
+      },
+      "AgentPairBody": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "report": {
+            "type": "object",
+            "properties": {
+              "protocol": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "version": {
+                "type": "string"
+              },
+              "scripts": {
+                "type": "string"
+              },
+              "k6Version": {
+                "type": "string"
+              },
+              "platform": {
+                "type": "string"
+              },
+              "cores": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 4096
+              },
+              "totalCores": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 4096
+              },
+              "cpuPct": {
+                "anyOf": [
+                  {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "memTotal": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1000000000000000
+              },
+              "memUsed": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1000000000000000
+              },
+              "maxVus": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000000
+              },
+              "paused": {
+                "type": "boolean"
+              },
+              "hosts": {
+                "maxItems": 500,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "host": {
+                      "type": "string",
+                      "maxLength": 255,
+                      "pattern": "^(\\*|(\\*\\.)?[a-z0-9_.-]+|\\[[0-9a-f:.]+\\])$"
+                    },
+                    "private": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "host",
+                    "private"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "latencyMs": {
+                "anyOf": [
+                  {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1000000000000
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "additionalProperties": false
+      },
+      "AgentPairResponse": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "name"
+        ]
+      },
+      "AgentPollBody": {
+        "type": "object",
+        "properties": {
+          "instance": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 64
+          },
+          "report": {
+            "type": "object",
+            "properties": {
+              "protocol": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "version": {
+                "type": "string"
+              },
+              "scripts": {
+                "type": "string"
+              },
+              "k6Version": {
+                "type": "string"
+              },
+              "platform": {
+                "type": "string"
+              },
+              "cores": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 4096
+              },
+              "totalCores": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 4096
+              },
+              "cpuPct": {
+                "anyOf": [
+                  {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "memTotal": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1000000000000000
+              },
+              "memUsed": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1000000000000000
+              },
+              "maxVus": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000000
+              },
+              "paused": {
+                "type": "boolean"
+              },
+              "hosts": {
+                "maxItems": 500,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "host": {
+                      "type": "string",
+                      "maxLength": 255,
+                      "pattern": "^(\\*|(\\*\\.)?[a-z0-9_.-]+|\\[[0-9a-f:.]+\\])$"
+                    },
+                    "private": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "host",
+                    "private"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "latencyMs": {
+                "anyOf": [
+                  {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1000000000000
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "protocol",
+              "version",
+              "scripts",
+              "k6Version",
+              "platform",
+              "cores",
+              "totalCores",
+              "cpuPct",
+              "memTotal",
+              "memUsed",
+              "maxVus",
+              "paused",
+              "hosts",
+              "latencyMs"
+            ],
+            "additionalProperties": false
+          },
+          "busy": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "wait": {
+            "type": "boolean"
+          },
+          "nonce": {
+            "type": "string",
+            "minLength": 16,
+            "maxLength": 64
+          }
+        },
+        "required": [
+          "instance",
+          "report",
+          "busy",
+          "wait",
+          "nonce"
+        ],
+        "additionalProperties": false
+      },
+      "AgentPollResponse": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "job": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "payload": {
+                    "type": "string"
+                  },
+                  "signature": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "payload",
+                  "signature"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "wanted": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "host": {
+                  "type": "string"
+                },
+                "site": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "host",
+                "site"
+              ]
+            }
+          }
+        },
+        "required": [
+          "name",
+          "job",
+          "wanted"
+        ]
       },
       "ApiError": {
         "type": "object",
@@ -4292,12 +6644,20 @@
                 "null"
               ]
             }
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Reasons not to trust the difference"
           }
         },
         "required": [
           "a",
           "b",
-          "deltaPct"
+          "deltaPct",
+          "warnings"
         ],
         "additionalProperties": {}
       },
@@ -4347,6 +6707,48 @@
                 "type": "null"
               }
             ]
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "CreateTestServerBody": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "pattern": "^[^\\x00-\\x1f]+$"
+          },
+          "kind": {
+            "default": "server",
+            "type": "string",
+            "enum": [
+              "computer",
+              "server"
+            ]
+          },
+          "location": {
+            "default": "",
+            "type": "string",
+            "maxLength": 80
+          },
+          "labels": {
+            "default": [],
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40,
+              "pattern": "^[^\\s,][^,\\x00-\\x1f]*$"
+            }
+          },
+          "issueKey": {
+            "description": "Answer with the permanent key instead of a pairing code, for installs that read it from a file",
+            "type": "boolean"
           }
         },
         "required": [
@@ -4887,6 +7289,224 @@
         ],
         "additionalProperties": {}
       },
+      "NewTestServer": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "computer",
+              "server"
+            ]
+          },
+          "location": {
+            "type": "string"
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "waiting",
+              "offline",
+              "outdated",
+              "busy",
+              "paused",
+              "idle"
+            ],
+            "description": "waiting = not connected yet; outdated = has other k6 scripts than this LoadLab"
+          },
+          "online": {
+            "type": "boolean"
+          },
+          "pairingExpiresAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "platform": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cores": {
+            "description": "Cores that tests may use",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "cpuPct": {
+            "description": "How busy the whole machine is",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "memTotal": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "memUsed": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "maxVus": {
+            "description": "The most users it can generate",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "latencyMs": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "hosts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "host": {
+                  "type": "string"
+                },
+                "private": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "host",
+                "private"
+              ],
+              "additionalProperties": {}
+            },
+            "description": "Hosts its owner lets tests reach; empty for site-limited keys"
+          },
+          "run": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "additionalProperties": {}
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lastSeenAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          },
+          "code": {
+            "description": "One-time pairing code",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "key": {
+            "description": "Permanent key, shown only in this answer",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "publicUrl": {
+            "type": "string",
+            "description": "Address the test server connects to"
+          },
+          "image": {
+            "type": "string",
+            "description": "Container image of a test server with the version of this LoadLab"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "location",
+          "labels",
+          "status",
+          "online",
+          "pairingExpiresAt",
+          "version",
+          "platform",
+          "cores",
+          "cpuPct",
+          "memTotal",
+          "memUsed",
+          "maxVus",
+          "latencyMs",
+          "hosts",
+          "run",
+          "lastSeenAt",
+          "createdAt",
+          "code",
+          "key",
+          "publicUrl",
+          "image"
+        ],
+        "additionalProperties": {}
+      },
       "NewWebhook": {
         "type": "object",
         "properties": {
@@ -5273,6 +7893,10 @@
                 "minimum": 1,
                 "maximum": 32
               },
+              "runOn": {
+                "description": "Default: LoadLab's own workers",
+                "$ref": "#/components/schemas/RunOn"
+              },
               "browserVus": {
                 "type": "integer",
                 "minimum": 1,
@@ -5468,7 +8092,26 @@
             ]
           },
           "shards": {
-            "type": "number"
+            "type": "number",
+            "description": "Machines the run is split across"
+          },
+          "testServerCount": {
+            "type": "number",
+            "description": "How many of them are test servers"
+          },
+          "testServerIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          "testServerLabel": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "thresholdsPassed": {
             "type": [
@@ -5594,6 +8237,9 @@
           "externalRef",
           "workerId",
           "shards",
+          "testServerCount",
+          "testServerIds",
+          "testServerLabel",
           "thresholdsPassed",
           "stopReason",
           "error",
@@ -5662,7 +8308,26 @@
             ]
           },
           "shards": {
-            "type": "number"
+            "type": "number",
+            "description": "Machines the run is split across"
+          },
+          "testServerCount": {
+            "type": "number",
+            "description": "How many of them are test servers"
+          },
+          "testServerIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          "testServerLabel": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "thresholdsPassed": {
             "type": [
@@ -5785,6 +8450,9 @@
           "externalRef",
           "workerId",
           "shards",
+          "testServerCount",
+          "testServerIds",
+          "testServerLabel",
           "thresholdsPassed",
           "stopReason",
           "error",
@@ -5796,6 +8464,39 @@
           "brief"
         ],
         "additionalProperties": {}
+      },
+      "RunOn": {
+        "type": "object",
+        "properties": {
+          "loadlab": {
+            "description": "LoadLab's own workers (as many as options.workers says)",
+            "type": "boolean"
+          },
+          "testServers": {
+            "description": "Ids of test servers",
+            "maxItems": 31,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          "label": {
+            "description": "Any free test servers with this label, instead of testServers",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40,
+            "pattern": "^[^\\s,][^,\\x00-\\x1f]*$"
+          },
+          "count": {
+            "description": "How many test servers with the label; default 1",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 31
+          }
+        },
+        "additionalProperties": false
       },
       "RunStatus": {
         "type": "string",
@@ -5941,6 +8642,71 @@
             "items": {
               "type": "string"
             }
+          },
+          "origin": {
+            "description": "Where the load came from",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "loadlab",
+                    "computer",
+                    "server"
+                  ]
+                },
+                "id": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "name": {
+                  "type": "string"
+                },
+                "location": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "id",
+                "name",
+                "location"
+              ],
+              "additionalProperties": {}
+            }
+          },
+          "network": {
+            "description": "Median time to open a connection from there to the site",
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "connectMs": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "connectMs"
+                ],
+                "additionalProperties": {}
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "isolation": {
             "description": "Data of another target was seen",
@@ -7658,6 +10424,198 @@
           "baseUrl"
         ]
       },
+      "TestServer": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "computer",
+              "server"
+            ]
+          },
+          "location": {
+            "type": "string"
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "waiting",
+              "offline",
+              "outdated",
+              "busy",
+              "paused",
+              "idle"
+            ],
+            "description": "waiting = not connected yet; outdated = has other k6 scripts than this LoadLab"
+          },
+          "online": {
+            "type": "boolean"
+          },
+          "pairingExpiresAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "platform": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cores": {
+            "description": "Cores that tests may use",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "cpuPct": {
+            "description": "How busy the whole machine is",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "memTotal": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "memUsed": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "maxVus": {
+            "description": "The most users it can generate",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "latencyMs": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "hosts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "host": {
+                  "type": "string"
+                },
+                "private": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "host",
+                "private"
+              ],
+              "additionalProperties": {}
+            },
+            "description": "Hosts its owner lets tests reach; empty for site-limited keys"
+          },
+          "run": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "additionalProperties": {}
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lastSeenAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "location",
+          "labels",
+          "status",
+          "online",
+          "pairingExpiresAt",
+          "version",
+          "platform",
+          "cores",
+          "cpuPct",
+          "memTotal",
+          "memUsed",
+          "maxVus",
+          "latencyMs",
+          "hosts",
+          "run",
+          "lastSeenAt",
+          "createdAt"
+        ],
+        "additionalProperties": {}
+      },
       "UpdatePlanBody": {
         "type": "object",
         "properties": {
@@ -7789,6 +10747,33 @@
                 },
                 "additionalProperties": {}
               }
+            }
+          }
+        }
+      },
+      "UpdateTestServerBody": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "pattern": "^[^\\x00-\\x1f]+$"
+          },
+          "location": {
+            "default": "",
+            "type": "string",
+            "maxLength": 80
+          },
+          "labels": {
+            "default": [],
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40,
+              "pattern": "^[^\\s,][^,\\x00-\\x1f]*$"
             }
           }
         }

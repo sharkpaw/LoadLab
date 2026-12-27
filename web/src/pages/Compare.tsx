@@ -2,8 +2,8 @@ import { useMemo } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../lib/api';
 import { profileLabel } from '../lib/constants';
-import { msg, t } from '../lib/i18n';
-import { fmtDate, fmtMs, fmtNum, fmtPct } from '../lib/format';
+import { msg, t, tServer } from '../lib/i18n';
+import { fmtDate, fmtMs, fmtNum, fmtPct, originText } from '../lib/format';
 import { Alert, Card, Loading, PageHeader, cx, useLoad } from '../components/ui';
 import { ChartGroup, SERIES, TimeChart } from '../components/charts';
 
@@ -56,11 +56,17 @@ export default function ComparePage() {
               </Link>
             </div>
             <div className="mt-1 text-xs text-ink-3">
-              {data[k].siteName} · {profileLabel(data[k].kind)} · {fmtDate(data[k].createdAt)}
+              {[data[k].siteName, profileLabel(data[k].kind), fmtDate(data[k].createdAt), originText(data[k].summary)].filter(Boolean).join(' · ')}
             </div>
           </div>
         ))}
       </div>
+
+      {data.warnings.map((w: string) => (
+        <div key={w} className="mb-4">
+          <Alert tone="warn">{tServer(w)}</Alert>
+        </div>
+      ))}
 
       <Card title={t('Key metrics')} pad={false} className="mb-4">
         <div className="overflow-x-auto">

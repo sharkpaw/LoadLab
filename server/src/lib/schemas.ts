@@ -226,6 +226,20 @@ export const ProfileSchema = z.object({
 });
 export type Profile = z.infer<typeof ProfileSchema>;
 
+const labelText = z.string().trim().min(1).max(40).regex(/^[^\s,][^,\x00-\x1f]*$/, 'must not contain commas');
+
+/** Where the load comes from. Everything chosen here runs an equal share of the test. */
+export const RunOnSchema = z
+  .strictObject({
+    loadlab: z.boolean().optional().describe("LoadLab's own workers (as many as options.workers says)"),
+    testServers: z.array(z.uuid()).max(31).refine((ids) => new Set(ids).size === ids.length, 'the same test server twice').optional().describe('Ids of test servers'),
+    label: labelText.optional().describe('Any free test servers with this label, instead of testServers'),
+    count: z.number().int().min(1).max(31).optional().describe('How many test servers with the label; default 1'),
+  })
+  .refine((r) => r.loadlab || r.testServers?.length || r.label, 'choose at least one place')
+  .refine((r) => !(r.label && r.testServers?.length), 'choose test servers or a label, not both');
+export type RunOn = z.infer<typeof RunOnSchema>;
+
 export const PlanConfigSchema = z.object({
   flows: z.array(z.object({ workflowId: z.string().uuid(), weight: z.number().min(0).default(1) })).min(1, 'select at least one workflow'),
   profile: ProfileSchema,
@@ -254,6 +268,7 @@ export const PlanConfigSchema = z.object({
       gracefulStopSec: z.number().int().min(0).max(300).optional(),
       /** Split the test across this many workers (k6 execution segments); each runs 1/N of the VUs and rate. */
       workers: z.number().int().min(1).max(32).optional(),
+      runOn: RunOnSchema.optional().describe("Default: LoadLab's own workers"),
       /** Browser VUs that run the plan's browser workflows next to its HTTP load (only for mixed plans). */
       browserVus: z.number().int().min(1).max(100).optional(),
     })
@@ -358,6 +373,19 @@ export const WebhookInputSchema = z.object({
   /** Only runs of this site; null = every site */
   siteId: z.uuid().nullable().optional(),
   enabled: z.boolean().default(true),
+});
+
+export const TEST_SERVER_KINDS = ['computer', 'server'] as const;
+
+/** A test server: a computer with the desktop app, or another server with the agent container. */
+export const TestServerInputSchema = z.object({
+  name: z.string().trim().min(1, 'is required').max(80).regex(/^[^\x00-\x1f]+$/),
+  kind: z.enum(TEST_SERVER_KINDS).default('server'),
+  location: z.string().trim().max(80).default(''),
+  labels: z.array(labelText).max(20).default([]).transform((l) => [...new Set(l)]),
+});
+export const NewTestServerSchema = TestServerInputSchema.extend({
+  issueKey: z.boolean().optional().describe('Answer with the permanent key instead of a pairing code, for installs that read it from a file'),
 });
 
 export const TokenInputSchema = z.object({

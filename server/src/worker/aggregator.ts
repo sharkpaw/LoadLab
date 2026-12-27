@@ -171,6 +171,8 @@ export interface AggState {
   checks: [string, { pass: number; fail: number }][];
   abortSteps: [string, number][];
   blocked: [string, number][];
+  /** Time to open a connection (TCP): the network between the load generator and the site */
+  connect?: HistoJSON;
 }
 
 function addCounts(into: Map<string, number>, from: [string, number][]) {
@@ -232,6 +234,9 @@ export class Aggregator {
   abortSteps = new Map<string, number>();
   /** Requests a browser page tried to send to hosts outside the allowlist, by host */
   blocked = new Map<string, number>();
+  connect = new Histo();
+  /** Requests by the second in which they were sent (slices count them when they end); only the last ones are kept */
+  private sent = new Map<number, number>();
 
   constructor(private onSlice: (s: Slice) => void) {}
 
@@ -269,6 +274,7 @@ export class Aggregator {
     switch (metric) {
       case 'http_req_duration':
       case 'http_req_failed':
+      case 'http_req_connecting':
       case 'iterations':
       case 'vus':
       case 'data_received':
@@ -307,7 +313,13 @@ export class Aggregator {
     }
 
     switch (metric) {
+      // 0 = the connection was reused
+      case 'http_req_connecting':
+        if (v > 0) this.connect.add(v);
+        break;
       case 'http_req_duration': {
+        const start = Math.floor((ts - v - this.startMs) / 1000);
+        this.sent.set(start, (this.sent.get(start) ?? 0) + 1);
         b.durations.push(v);
         b.reqs++;
         this.totalReqs++;
@@ -418,6 +430,18 @@ export class Aggregator {
     this.nextEmit = Math.max(this.nextEmit, upTo + 1);
   }
 
+  /**
+   * The most requests sent within one second. A request is known when its response arrives, so a second can still grow.
+   */
+  peakSent(): number {
+    let peak = 0;
+    for (const [sec, n] of this.sent) {
+      if (n > peak) peak = n;
+      if (sec < this.maxSec - 60) this.sent.delete(sec);
+    }
+    return peak;
+  }
+
   stepsState(): StepState[] {
     return [...this.steps.values()].map((s) => ({ dimension: s.dimension, flow: s.flow, step: s.step, h: s.histo.toJSON(), fails: s.fails }));
   }
@@ -439,6 +463,7 @@ export class Aggregator {
       checks: [...this.checks],
       abortSteps: [...this.abortSteps],
       blocked: [...this.blocked],
+      connect: this.connect.toJSON(),
     };
   }
 
@@ -474,6 +499,7 @@ export class Aggregator {
     addCounts(this.errorCodes, o.errorCodes);
     addCounts(this.abortSteps, o.abortSteps);
     addCounts(this.blocked, o.blocked ?? []);
+    if (o.connect) this.connect.merge(Histo.from(o.connect));
     for (const [name, c] of o.checks) {
       const cur = this.checks.get(name) ?? { pass: 0, fail: 0 };
       this.checks.set(name, { pass: cur.pass + c.pass, fail: cur.fail + c.fail });
@@ -509,6 +535,7 @@ export class Aggregator {
       bytesIn: this.bytesIn,
       bytesOut: this.bytesOut,
       latency: this.total.stats(),
+      network: this.connect.n ? { connectMs: round(this.connect.quantile(0.5)) } : null,
       steps: this.stepsSnapshot(),
       flows: [...this.flows.entries()].map(([name, f]) => ({ name, completed: f.completed, aborted: f.aborted, duration: f.duration.stats() })),
       statuses: top(this.statuses),
@@ -537,11 +564,21 @@ export class Timeline {
   cpu: (number | null)[];
   emitted: Bucket[] = [];
   private recent: { t: number; durations: number[] | null; h: Histo | null }[] = [];
+  /** What the last emitted seconds were made of, for shards that report them late */
+  private past = new Map<number, { parts: Map<number, Slice>; vus: number[] }>();
+  private exact: boolean;
 
+  /**
+   * `late`: for how many seconds a shard that lost its connection may still complete seconds that were already
+   * emitted. onBucket is then called again for them.
+   */
   constructor(
     private shards: number,
     private onBucket: (b: Bucket) => void,
+    private late = 0,
   ) {
+    // slices from another machine have a histogram instead of single durations
+    this.exact = shards === 1 && !late;
     this.reported = Array(shards).fill(-1);
     this.finished = Array(shards).fill(false);
     this.lastVus = Array(shards).fill(0);
@@ -549,7 +586,7 @@ export class Timeline {
   }
 
   add(shard: number, s: Slice) {
-    if (s.t < this.nextEmit) return; // too late: the second was already emitted (totals still include it)
+    if (s.t < this.nextEmit) return this.amend(shard, s);
     let parts = this.pending.get(s.t);
     if (!parts) {
       parts = new Map();
@@ -559,6 +596,21 @@ export class Timeline {
     if (this.t0 === null) this.t0 = s.ts - s.t * 1000;
     if (s.t > this.reported[shard]) this.reported[shard] = s.t;
     if (s.t > this.maxT) this.maxT = s.t;
+  }
+
+  /** Too late for the second it belongs to: completes the emitted bucket, or drops it (the totals still include it). */
+  private amend(shard: number, s: Slice) {
+    const past = this.past.get(s.t);
+    if (!past || past.parts.has(shard)) return;
+    past.parts.set(shard, s);
+    if (s.vus !== null) past.vus[shard] = s.vus;
+    const i = this.emitted.findIndex((b) => b.t === s.t);
+    const { bucket, durations, h } = this.compute(s.t, [...past.parts], past.vus);
+    bucket.gen_cpu = this.emitted[i].gen_cpu;
+    this.emitted[i] = bucket;
+    const recent = this.recent.find((r) => r.t === s.t);
+    if (recent) Object.assign(recent, { durations, h });
+    this.onBucket(bucket);
   }
 
   /** A worker has sent everything (or is gone); seconds no longer wait for it. A lost worker's VUs stop counting. */
@@ -579,8 +631,21 @@ export class Timeline {
   }
 
   private emit(t: number) {
-    const parts = [...(this.pending.get(t) ?? new Map<number, Slice>())];
+    const parts = this.pending.get(t) ?? new Map<number, Slice>();
     this.pending.delete(t);
+    for (const [shard, p] of parts) if (p.vus !== null) this.lastVus[shard] = p.vus;
+    if (this.late) {
+      this.past.set(t, { parts, vus: [...this.lastVus] });
+      this.past.delete(t - this.late);
+    }
+    const { bucket, durations, h } = this.compute(t, [...parts], this.lastVus);
+    this.recent.push({ t, durations, h });
+    if (this.recent.length > 130) this.recent.shift();
+    this.emitted.push(bucket);
+    this.onBucket(bucket);
+  }
+
+  private compute(t: number, parts: [number, Slice][], vus: number[]) {
     let reqs = 0;
     let fails = 0;
     let iters = 0;
@@ -588,8 +653,7 @@ export class Timeline {
     let bytesOut = 0;
     let dropped = 0;
     let checksFail = 0;
-    for (const [shard, p] of parts) {
-      if (p.vus !== null) this.lastVus[shard] = p.vus;
+    for (const [, p] of parts) {
       reqs += p.reqs;
       fails += p.fails;
       iters += p.iters;
@@ -600,7 +664,7 @@ export class Timeline {
     }
     let durations: number[] | null = null;
     let h: Histo | null = null;
-    if (this.shards === 1) durations = parts[0]?.[1].durations ?? [];
+    if (this.exact) durations = parts[0]?.[1].durations ?? [];
     else {
       h = new Histo();
       for (const [, p] of parts) h.merge(p.h ? Histo.from(p.h) : Histo.of(p.durations ?? []));
@@ -610,10 +674,10 @@ export class Timeline {
     if (durations?.length) avg = durations.reduce((a, b) => a + b, 0) / durations.length;
     else if (h?.n) avg = h.avg;
     const cpus = this.cpu.filter((c): c is number => c !== null);
-    const bk: Bucket = {
+    const bucket: Bucket = {
       t,
       ts: new Date((this.t0 ?? 0) + t * 1000).toISOString(),
-      vus: this.lastVus.reduce((a, b) => a + b, 0),
+      vus: vus.reduce((a, b) => a + b, 0),
       rps: reqs,
       iters,
       err_rate: reqs ? fails / reqs : 0,
@@ -629,10 +693,7 @@ export class Timeline {
       checks_fail: checksFail,
       gen_cpu: cpus.length ? Math.max(...cpus) : null,
     };
-    this.recent.push({ t, durations, h });
-    if (this.recent.length > 130) this.recent.shift();
-    this.emitted.push(bk);
-    this.onBucket(bk);
+    return { bucket, durations, h };
   }
 
   /** Stats for the last `seconds`-second window (auto-stop / breakpoint). */
@@ -642,7 +703,7 @@ export class Timeline {
     const fromT = bs[0].t;
     const recent = this.recent.filter((r) => r.t >= fromT);
     let p95: number | null;
-    if (this.shards === 1) {
+    if (this.exact) {
       const all: number[] = [];
       for (const r of recent) for (const d of r.durations ?? []) all.push(d);
       all.sort((a, b) => a - b);

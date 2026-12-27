@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import pkg from '../../package.json' with { type: 'json' };
 import { SCOPES } from './access.js';
-import { ENDPOINTS, OPEN_ENDPOINTS, type Endpoint } from './endpoints.js';
+import { AGENT_ENDPOINTS, ENDPOINTS, OPEN_ENDPOINTS, type Endpoint } from './endpoints.js';
 import * as responses from './responses.js';
 import * as schemas from './schemas.js';
 
@@ -17,11 +17,12 @@ const NAMED: Record<string, z.ZodType> = {
   PlanConfig: schemas.PlanConfigSchema,
   StartInput: schemas.StartInputSchema,
   WebhookInput: schemas.WebhookInputSchema,
+  RunOn: schemas.RunOnSchema,
   ...Object.fromEntries(Object.entries(responses).filter(([name]) => !['Anything', 'RUN_STATUS'].includes(name))),
   RunStatus: responses.RUN_STATUS,
 };
 
-const TAGS: Record<string, string> = { me: 'General', dsl: 'General', overview: 'General', 'openapi.json': 'General', health: 'Health', ready: 'Health', tokens: 'API keys', settings: 'System' };
+const TAGS: Record<string, string> = { me: 'General', dsl: 'General', overview: 'General', 'openapi.json': 'General', health: 'Health', 'test-servers': 'Test servers', agent: 'Test server gateway', ready: 'Health', tokens: 'API keys', settings: 'System' };
 const tagOf = (path: string) => {
   const part = path.split('/')[2];
   return TAGS[part] ?? part[0].toUpperCase() + part.slice(1);
@@ -45,7 +46,7 @@ export function buildOpenApi() {
 
   const paths: Record<string, Record<string, unknown>> = {};
   const parameters: [z.ZodObject, { schema?: unknown; name: string; description?: string }[]][] = [];
-  const add = (route: string, e: Omit<Endpoint, 'scope'> & Partial<Endpoint>) => {
+  const add = (route: string, e: Omit<Endpoint, 'scope'> & Partial<Endpoint>, security: object[] = []) => {
     const [method, url] = route.split(' ');
     const Name = e.id[0].toUpperCase() + e.id.slice(1);
     const params: Record<string, unknown>[] = [...url.matchAll(/:(\w+)/g)].map((m) => ({ name: m[1], in: 'path', required: true, schema: { type: 'string' } }));
@@ -70,7 +71,7 @@ export function buildOpenApi() {
       tags: [tagOf(url)],
       summary: e.summary,
       description: [e.description, needs].filter(Boolean).join('\n\n') || undefined,
-      ...(e.scope ? { 'x-scope': e.scope } : { security: [] }),
+      ...(e.scope ? { 'x-scope': e.scope } : { security }),
       parameters: params.length ? params : undefined,
       requestBody: e.body && { required: !e.body.safeParse({}).success, content: { 'application/json': { schema: refTo(e.body, `${Name}Body`) } } },
       responses: {
@@ -84,6 +85,7 @@ export function buildOpenApi() {
     };
   };
   for (const [route, e] of Object.entries({ ...OPEN_ENDPOINTS, ...ENDPOINTS })) add(route, e);
+  for (const [route, { open, ...e }] of Object.entries(AGENT_ENDPOINTS)) add(route, e, open ? [] : [{ testServerKey: [] }]);
 
   const options = { io: 'input', unrepresentable: 'any', uri: (id: string) => `#/components/schemas/${id}` } as const;
   const clean = (o: object) => Object.fromEntries(Object.entries(o).filter(([k]) => k !== '$schema' && k !== '$id'));
@@ -110,7 +112,10 @@ export function buildOpenApi() {
       security: [{ apiKey: [] }],
       paths,
       components: {
-        securitySchemes: { apiKey: { type: 'http', scheme: 'bearer' } },
+        securitySchemes: {
+          apiKey: { type: 'http', scheme: 'bearer' },
+          testServerKey: { type: 'http', scheme: 'bearer', description: 'Key of a test server; it works for the test server gateway only' },
+        },
         schemas: Object.fromEntries(Object.keys(generated).sort().map((k) => [k, clean(generated[k])])),
       },
     }),

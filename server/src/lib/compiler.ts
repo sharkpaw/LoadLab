@@ -13,8 +13,11 @@ import {
   type WorkflowDefinition,
 } from './schemas.js';
 
+import { hostAllowed, hostOf, siteHosts } from './hosts.js';
 import { overridesMethod } from '../../k6/safety.js';
 import { averageRequests, checkWrites, effectiveSafety, hoursLength, type EffectiveSafety } from './safety.js';
+
+export { hostAllowed, hostOf, siteHosts };
 
 export class CompileError extends Error {
   constructor(public errors: string[]) {
@@ -43,24 +46,6 @@ export interface WorkflowRow {
 }
 
 export type WorkflowLoader = (id: string) => Promise<WorkflowRow | null>;
-
-export function hostOf(url: string): string | null {
-  const m = /^https?:\/\/([^/?#:]+)/i.exec(url);
-  return m ? m[1].toLowerCase() : null;
-}
-
-export function siteHosts(site: Pick<SiteRow, 'baseUrl' | 'allowedHosts'>): string[] {
-  const set = new Set<string>();
-  const h = hostOf(site.baseUrl);
-  if (h) set.add(h);
-  for (const a of site.allowedHosts ?? []) set.add(a.toLowerCase().trim());
-  return [...set].filter(Boolean);
-}
-
-export function hostAllowed(host: string, allowed: string[]): boolean {
-  host = host.toLowerCase();
-  return allowed.some((a) => a === host || (a.startsWith('*.') && (host.endsWith(a.slice(1)) || host === a.slice(2))));
-}
 
 export function parseWorkflowDefinition(def: unknown): WorkflowDefinition {
   const r = WorkflowDefinitionSchema.safeParse(def);
@@ -303,6 +288,8 @@ export interface RunnerConfig {
     arrival: boolean;
     autoStop: PlanConfig['autoStop'];
     shards: number;
+    /** How many of the shards run on test servers */
+    testServers: number;
     /** The site's limits this run was compiled with; the worker refuses it if they have changed since */
     safety: EffectiveSafety;
     /** VUs running browser workflows (0 = none); such runs need a worker with Chromium */
@@ -354,10 +341,15 @@ export async function compileRun(site: SiteRow, planInput: unknown, load: Workfl
   }
 
   // A debug run is one VU; splitting it makes no sense. Every shard needs at least one VU.
-  const shards = plan.profile.kind === 'debug' ? 1 : (plan.options.workers ?? 1);
+  const { runOn } = plan.options;
+  const testServers = runOn?.testServers?.length ?? (runOn?.label ? (runOn.count ?? 1) : 0);
+  const own = runOn && !runOn.loadlab && testServers ? 0 : plan.profile.kind === 'debug' ? 1 : (plan.options.workers ?? 1);
+  const shards = own + testServers;
+  if (plan.profile.kind === 'debug' && shards > 1) errors.push('a debug run is a single user and runs in one place');
+  if (testServers && flows.some((f) => f.engine === 'browser')) errors.push('browser workflows only run on the workers of LoadLab itself, not on test servers');
   if (sc && shards > 1) {
     const minVus = sc.arrival ? Number((sc.scenario as { preAllocatedVUs: number }).preAllocatedVUs) : sc.peakVus;
-    if (shards > minVus) errors.push(`workers (${shards}) cannot exceed the VU count (${minVus}); each worker needs at least one VU`);
+    if (shards > minVus) errors.push(`workers (${shards}) cannot exceed the VU count (${minVus}); each worker or test server needs at least one VU`);
   }
 
   // Browser workflows: alone they run the plan's profile in Chromium; next to HTTP workflows they get a
@@ -445,7 +437,7 @@ export async function compileRun(site: SiteRow, planInput: unknown, load: Workfl
       guard: safety.maxRate || safety.safeMethodsOnly ? { safeMethodsOnly: safety.safeMethodsOnly, allowedWrites: safety.allowedWrites } : null,
       flows,
       options,
-      meta: { kind: plan.profile.kind, estDurationSec: sc.estDurationSec, peakVus: sc.peakVus, arrival: sc.arrival, autoStop: plan.autoStop, shards, browserVus, safety },
+      meta: { kind: plan.profile.kind, estDurationSec: sc.estDurationSec, peakVus: sc.peakVus, arrival: sc.arrival, autoStop: plan.autoStop, shards, testServers, browserVus, safety },
     },
   };
 }
