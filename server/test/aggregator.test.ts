@@ -186,3 +186,19 @@ describe('browser steps', () => {
     expect(s.blockedHosts).toEqual([{ key: 'cdn.example.net', count: 3 }]);
   });
 });
+
+test('live and final target breakdowns use merged histograms without inflating totals', () => {
+  const a = local().agg;
+  const b = local().agg;
+  const tags = { ll_target: 'A', ll_tag: 'small' };
+  a.line(point('http_req_duration', 0, 10, tags));
+  b.line(point('http_req_failed', 0, 1, tags));
+  b.line(point('http_req_duration', 0, 120, tags));
+  const live = a.stepsSnapshot([b.stepsState()]);
+  a.mergeState(b.exportState());
+  expect(a.stepsSnapshot()).toEqual(live);
+  expect(a.totalReqs).toBe(2);
+  for (const dim of ['target', 'tag']) {
+    expect(live.find((s) => s.dimension === dim)).toMatchObject({ count: 2, fails: 1, errRate: 0.5, max: 120 });
+  }
+});

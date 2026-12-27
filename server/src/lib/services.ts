@@ -15,6 +15,7 @@ import {
   inlineIncludes,
   parseWorkflowDefinition,
   siteHosts,
+  compileTargets,
   type SiteRow,
   type WorkflowRow,
 } from './compiler.js';
@@ -82,7 +83,14 @@ function parseSite(input: unknown): SiteInput {
 }
 
 function siteValues(s: SiteInput) {
+  try {
+    compileTargets(s.targets ?? [], siteHosts({ baseUrl: s.baseUrl, allowedHosts: s.allowedHosts ?? [] }));
+  } catch (e) {
+    if (e instanceof CompileError) throw new HttpError(400, e.message);
+    throw e;
+  }
   return {
+    targets: s.targets ?? [],
     name: s.name,
     baseUrl: s.baseUrl.replace(/\/$/, ''),
     description: s.description ?? '',

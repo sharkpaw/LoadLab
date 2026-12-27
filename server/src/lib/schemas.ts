@@ -260,7 +260,18 @@ export const PlanConfigSchema = z.object({
 });
 export type PlanConfig = z.infer<typeof PlanConfigSchema>;
 
+const label = z.string().trim().min(1).max(80).regex(/^[^\x00-\x1f]+$/);
+const TargetSchema = z.object({
+  name: label,
+  baseUrl: z.string().url().regex(/^https?:\/\/[a-zA-Z0-9.-]+(:\d+)?(\/[^?#\\\s]*)?$/),
+  weight: z.number().int().min(1).max(10000).default(1),
+  tag: label.default('—'),
+  variables: z.record(z.string(), z.string()).default({}),
+});
+export type Target = z.infer<typeof TargetSchema>;
+
 export const SiteInputSchema = z.object({
+  targets: z.array(TargetSchema).max(2000).refine((a) => new Set(a.map((x) => x.name)).size === a.length, 'duplicate target names').optional(),
   name: z.string().min(1).max(120),
   baseUrl: z.string().url().refine((u) => /^https?:\/\//.test(u), 'must be http(s)'),
   description: z.string().max(2000).optional(),

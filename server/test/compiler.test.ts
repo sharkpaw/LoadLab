@@ -166,3 +166,13 @@ describe('browser workflows', () => {
     expect(err.errors.join('\n')).toContain('evil.com is not among');
   });
 });
+
+test('target and tag cardinality is bounded before k6 and foreign hosts fail compilation', async () => {
+  const targets = Array.from({ length: 500 }, (_, i) => ({ name: String(i), tag: String(i), baseUrl: site.baseUrl, weight: 1, variables: {} }));
+  const plan = { flows: [{ workflowId: ID.main, weight: 1 }], profile: { kind: 'constant_rate', duration: 20, rate: 2 } };
+  const { runner } = await compileRun({ ...site, targets }, plan, load);
+  expect(new Set(runner.targets.map((t) => t.targetKey)).size).toBe(26);
+  expect(new Set(runner.targets.map((t) => t.tagKey)).size).toBe(26);
+  targets[499].baseUrl = 'https://other.example.org';
+  await expect(compileRun({ ...site, targets }, plan, load)).rejects.toBeInstanceOf(CompileError);
+});

@@ -29,6 +29,13 @@
       "when": 1793535595067,
       "tag": "0003_run_browser",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798370024044,
+      "tag": "0004_site_targets",
+      "breakpoints": true
     }
   ]
 }

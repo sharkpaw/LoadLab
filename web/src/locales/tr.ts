@@ -1,6 +1,13 @@
 // Turkish UI strings. Keys are the English source strings passed to t()/msg().
 // Run `bun run i18n:check` after adding UI text.
 export const tr: Record<string, string> = {
+  'Targets': 'Hedefler',
+  'Target tags': 'Hedef etiketleri',
+  'Others': 'Diğerleri',
+  'Recommended for capacity tests: constant arrival rate (open model).': 'Kapasite testlerinde sabit geliş hızı (açık model) önerilir.',
+  'Targets must be a JSON array': 'Hedefleri JSON dizisi olarak girin',
+  'Targets (JSON)': 'Hedefler (JSON)',
+  'Each VU keeps one weighted target. Allow its host above. Use public variables only. The first 25 names and tags are shown separately.': 'Her sanal kullanıcı ağırlığa göre bir hedefe atanır. Yukarıda adresine izin verin. Değişkenlere sır yazmayın. İlk 25 ad ve etiket ayrı gösterilir.',
   'Overview': 'Genel bakış',
   'Sites & benchmark': 'Siteler ve benchmark',
   'Workflows': 'Workflow’lar',

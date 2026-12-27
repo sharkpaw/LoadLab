@@ -140,7 +140,7 @@ function originOf(url) {
 }
 
 function hostOf(url) {
-  const m = /^https?:\/\/([^/?#:]+)/i.exec(url);
+  const m = /^https?:\/\/([^/?#:@\\\s]+)(?::\d+)?(?:[/?#]|$)/i.exec(url);
   return m ? m[1].toLowerCase() : null;
 }
 
@@ -150,16 +150,37 @@ function hostAllowed(url) {
   return ALLOWED.some((a) => a === h || (a.startsWith('*.') && (h.endsWith(a.slice(1)) || h === a.slice(2))));
 }
 
+// Each VU has its own runtime. Spread consecutive global IDs across the weighted range.
+let assigned;
+function targetForVU() {
+  if (assigned !== undefined) return assigned;
+  const targets = CONFIG.targets || [];
+  const total = targets.reduce((sum, t) => sum + t.weight, 0);
+  let ticket = (((exec.vu.idInTest - 1) * 0.61803398875) % 1) * total;
+  for (const t of targets) {
+    ticket -= t.weight;
+    if (ticket < 0) {
+      if (!hostAllowed(t.baseUrl)) exec.test.abort('Target host is not allowed');
+      return (assigned = t);
+    }
+  }
+  return (assigned = null);
+}
+
+function targetTags(ctx) {
+  return ctx.target ? { ll_target: ctx.target.targetKey || '\u001f', ll_tag: ctx.target.tagKey || '\u001f' } : {};
+}
+
 function resolveUrl(raw, ctx, relativeTo) {
   const u = render(raw, ctx);
   if (/^https?:\/\//i.test(u)) return u;
-  if (u.startsWith('//')) return (relativeTo || CONFIG.baseUrl).split(':')[0] + ':' + u;
-  if (u.startsWith('/')) return (relativeTo ? originOf(relativeTo) : CONFIG.baseUrl) + u;
+  if (u.startsWith('//')) return (relativeTo || ctx.baseUrl).split(':')[0] + ':' + u;
+  if (u.startsWith('/')) return (relativeTo ? originOf(relativeTo) : ctx.baseUrl) + u;
   if (relativeTo) {
     const base = relativeTo.split(/[?#]/)[0];
     return base.substring(0, base.lastIndexOf('/') + 1) + u.replace(/^(\.\/)+/, '');
   }
-  return CONFIG.baseUrl + '/' + u;
+  return ctx.baseUrl + '/' + u;
 }
 
 function withQuery(url, query, ctx) {
@@ -339,7 +360,7 @@ function httpStep(step, ctx, flowName) {
   const isPage = step.type === 'page';
   const method = isPage ? 'GET' : step.method || 'GET';
   const url = withQuery(resolveUrl(step.url, ctx), step.query, ctx);
-  const tags = { flow: flowName, step: step.name, name: step.name };
+  const tags = { ...targetTags(ctx), flow: flowName, step: step.name, name: step.name };
 
   if (!hostAllowed(url)) {
     debugLog({ flow: flowName, step: step.name, method, url, ok: false, error: 'host not allowed' });
@@ -366,7 +387,7 @@ function httpStep(step, ctx, flowName) {
   }
 
   const params = { headers, tags, timeout: step.timeoutMs ? `${step.timeoutMs}ms` : CONFIG.timeout, jar: ctx.jar };
-  if (step.followRedirects === false) params.redirects = 0;
+  if (ctx.target || step.followRedirects === false) params.redirects = 0;
   if (step.expectStatus && step.expectStatus.length) params.responseCallback = http.expectedStatuses(...step.expectStatus);
 
   const res = http.request(method, url, body, params);
@@ -418,8 +439,8 @@ function loadAssets(res, pageUrl, step, ctx, flowName) {
     return;
   }
   if (!urls.length) return;
-  const tags = { flow: flowName, step: `${step.name} (assets)`, name: `${step.name} (assets)` };
-  http.batch(urls.map((u) => ['GET', u, null, { tags, jar: ctx.jar, timeout: CONFIG.timeout }]));
+  const tags = { ...targetTags(ctx), flow: flowName, step: `${step.name} (assets)`, name: `${step.name} (assets)` };
+  http.batch(urls.map((u) => ['GET', u, null, { tags, redirects: 0, jar: ctx.jar, timeout: CONFIG.timeout }]));
 }
 
 function shouldRun(step) {
@@ -487,7 +508,11 @@ function datasetRow() {
 }
 
 function newCtx(flow, jar) {
-  const ctx = { vars: Object.assign({ baseUrl: CONFIG.baseUrl }, CONFIG.variables, flow.variables), data: datasetRow(), jar };
+  const target = targetForVU();
+  const baseUrl = target ? target.baseUrl : CONFIG.baseUrl;
+  const vars = Object.assign({ baseUrl }, CONFIG.variables, flow.variables, target && target.variables);
+  if (target) vars.baseUrl = baseUrl;
+  const ctx = { target, baseUrl, vars, data: datasetRow(), jar };
   // site/flow variables may themselves contain templates
   for (const k of Object.keys(ctx.vars)) ctx.vars[k] = render(ctx.vars[k], ctx);
   return ctx;
@@ -512,7 +537,7 @@ export default function () {
 
 async function browserStep(step, ctx, page, flowName) {
   const name = step.name || step.type;
-  const tags = { flow: flowName, step: name };
+  const tags = { ...targetTags(ctx), flow: flowName, step: name };
   const timeout = step.timeoutMs || 30000;
   const sel = step.selector ? render(step.selector, ctx) : '';
   const start = Date.now();

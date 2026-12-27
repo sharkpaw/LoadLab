@@ -330,7 +330,9 @@ export default function RunDetailPage() {
             </ChartGroup>
           )}
 
-          <StepsTable steps={steps} />
+          <StepsTable steps={steps.filter((s) => s.dimension === 'target')} dimension={t('Targets')} />
+          <StepsTable steps={steps.filter((s) => s.dimension === 'tag')} dimension={t('Target tags')} />
+          <StepsTable steps={steps.filter((s) => !s.dimension)} />
 
           {s && (
             <div className="mt-4 grid gap-4 lg:grid-cols-2">
@@ -470,16 +472,16 @@ function CapacityCard({ cap, live, breach }: { cap: any; live: boolean; breach: 
   );
 }
 
-function StepsTable({ steps }: { steps: any[] }) {
+function StepsTable({ steps, dimension }: { steps: any[]; dimension?: string }) {
   if (!steps.length) return null;
   const maxP95 = Math.max(...steps.map((s) => s.p95 ?? 0), 1);
   return (
-    <Card title={t('Performance per step')} pad={false}>
+    <Card title={dimension ?? t('Performance per step')} pad={false}>
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b border-line text-left text-xs text-ink-3">
-              <th className="px-4 py-2 font-medium">{t('Flow / step')}</th>
+              <th className="px-4 py-2 font-medium">{dimension ?? t('Flow / step')}</th>
               <th className="px-4 py-2 text-right font-medium">{t('Requests')}</th>
               <th className="px-4 py-2 text-right font-medium">{t('Errors')}</th>
               <th className="px-4 py-2 text-right font-medium">p50</th>
@@ -492,7 +494,7 @@ function StepsTable({ steps }: { steps: any[] }) {
             {steps.map((s) => (
               <tr key={s.flow + s.step} className="border-b border-line/60">
                 <td className="px-4 py-2">
-                  <div className="font-medium">{s.step}</div>
+                  <div className="font-medium">{dimension && s.step === '\u001f' ? t('Others') : s.step}</div>
                   <div className="text-xs text-ink-3">{s.flow}</div>
                 </td>
                 <td className="tabular px-4 py-2 text-right text-ink-2">{fmtNum(s.count)}</td>

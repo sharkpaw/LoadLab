@@ -22,7 +22,7 @@ interface PlanCfg {
 
 const EMPTY: PlanCfg = {
   flows: [],
-  profile: PROFILE_DEFAULTS.ramp,
+  profile: PROFILE_DEFAULTS.constant_rate,
   thresholds: { p95Ms: 800, errorRate: 0.01 },
   autoStop: { enabled: false, windowSec: 10, graceSec: 15 },
   options: {},
@@ -249,6 +249,7 @@ export default function PlanEditorPage({ me }: { me: Me }) {
           </Card>
 
           <Card title={t('Load profile')}>
+            <p className="mb-3 text-xs text-ink-3">{t('Recommended for capacity tests: constant arrival rate (open model).')}</p>
             <ProfileEditor value={cfg.profile} onChange={(profile) => upd({ profile, ...(profile.kind === 'breakpoint' ? { autoStop: { ...cfg.autoStop, enabled: true, p95Ms: cfg.autoStop.p95Ms ?? 1500, errorRate: cfg.autoStop.errorRate ?? 0.05 } } : {}) })} />
           </Card>
         </div>

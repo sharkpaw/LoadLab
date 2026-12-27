@@ -4,7 +4,7 @@
 import { sql } from 'drizzle-orm';
 import { bigint, bigserial, boolean, check, index, integer, jsonb, pgTable, primaryKey, real, text, timestamp, uuid } from 'drizzle-orm/pg-core';
 import type { RunnerConfig } from '../lib/compiler.js';
-import type { PlanConfig, WorkflowDefinition } from '../lib/schemas.js';
+import type { PlanConfig, Target, WorkflowDefinition } from '../lib/schemas.js';
 
 const createdAt = () => timestamp({ withTimezone: true }).notNull().defaultNow();
 const updatedAt = () => timestamp({ withTimezone: true }).notNull().defaultNow();
@@ -21,6 +21,7 @@ export const sites = pgTable('sites', {
   allowedHosts: text().array().notNull().default(sql`'{}'::text[]`),
   headers: jsonb().$type<Record<string, string>>().notNull().default({}),
   variables: jsonb().$type<Record<string, string>>().notNull().default({}),
+  targets: jsonb().$type<Target[]>().notNull().default([]),
   datasets: jsonb().$type<Record<string, Record<string, unknown>[]>>().notNull().default({}),
   createdAt: createdAt(),
   updatedAt: updatedAt(),

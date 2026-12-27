@@ -8,6 +8,7 @@ import {
   type PlanConfig,
   type Profile,
   type Step,
+  type Target,
   type WorkflowDefinition,
 } from './schemas.js';
 
@@ -18,6 +19,7 @@ export class CompileError extends Error {
 }
 
 export interface SiteRow {
+  targets?: Target[];
   id: string;
   name: string;
   baseUrl: string;
@@ -258,7 +260,18 @@ export function buildScenario(p: Profile, gracefulStop: number): ScenarioInfo {
   return info;
 }
 
+// Bound dimensions before k6 creates series, consistently across all shards.
+export function compileTargets(targets: Target[], allowed: string[]) {
+  const visible = new Set([...new Set(targets.map((t) => t.tag))].slice(0, 25));
+  return targets.map((t, i) => {
+    const host = new URL(t.baseUrl).hostname;
+    if (!hostAllowed(host, allowed) || host !== hostOf(t.baseUrl)) throw new CompileError([t.name + ': target host is not allowed']);
+    return { ...t, baseUrl: t.baseUrl.replace(/\/$/, ''), targetKey: i < 25 ? t.name : '', tagKey: visible.has(t.tag) ? t.tag : '' };
+  });
+}
+
 export interface RunnerConfig {
+  targets: ReturnType<typeof compileTargets>;
   debug: boolean;
   baseUrl: string;
   allowedHosts: string[];
@@ -383,6 +396,7 @@ export async function compileRun(site: SiteRow, planInput: unknown, load: Workfl
     runner: {
       debug: plan.profile.kind === 'debug',
       baseUrl: site.baseUrl.replace(/\/$/, ''),
+      targets: compileTargets(site.targets ?? [], allowed),
       allowedHosts: allowed,
       headers: site.headers ?? {},
       variables: site.variables ?? {},
