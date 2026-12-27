@@ -262,7 +262,7 @@ export const PlanConfigSchema = z.object({
 export type PlanConfig = z.infer<typeof PlanConfigSchema>;
 
 const label = z.string().trim().min(1).max(80).regex(/^[^\x00-\x1f]+$/);
-const TargetSchema = z.object({
+export const TargetSchema = z.object({
   name: label,
   baseUrl: z.string().url().regex(/^https?:\/\/[a-zA-Z0-9.-]+(:\d+)?(\/[^?#\\\s]*)?$/),
   weight: z.number().int().min(1).max(10000).default(1),
@@ -284,27 +284,24 @@ const HoursSchema = z
     }, 'unknown time zone'),
     start: timeOfDay,
     end: timeOfDay,
-    /** 1 = Monday … 7 = Sunday; every day if left out */
-    days: z.array(z.number().int().min(1).max(7)).min(1).optional(),
+    days: z.array(z.number().int().min(1).max(7)).min(1).optional().describe('Days on which the hours start: 1 = Monday … 7 = Sunday; every day if left out'),
   })
   .refine((h) => h.start !== h.end, 'start and end cannot be the same');
 export type Hours = z.infer<typeof HoursSchema>;
 
 /** Safety limits of a site. A limit that is left out uses the default (see PRODUCTION_DEFAULTS); null turns it off. */
 export const SafetySchema = z.strictObject({
-  /** Requests per second over all users and workers */
-  maxRate: z.number().int().min(1).nullable().optional(),
-  maxVus: z.number().int().min(1).nullable().optional(),
+  maxRate: z.number().int().min(1).nullable().optional().describe('Requests per second over all users and workers'),
+  maxVus: z.number().int().min(1).nullable().optional().describe('Virtual users'),
   maxDurationSec: z.number().int().min(1).nullable().optional(),
-  hours: HoursSchema.nullable().optional(),
-  /** Only GET and HEAD, apart from allowedWrites */
-  safeMethodsOnly: z.boolean().optional(),
+  hours: HoursSchema.nullable().optional().describe('Tests may only run between these times'),
+  safeMethodsOnly: z.boolean().optional().describe('Only GET and HEAD, apart from allowedWrites'),
   allowedWrites: z
     .array(z.strictObject({ method: z.enum(['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']), path: z.string().max(500).regex(/^\/[^\s#\\]*$/, 'must start with /') }))
     .max(50)
-    .optional(),
-  /** Stops a run when more than this share of the requests fails (0-1) */
-  stopErrorRate: z.number().min(0).max(1).nullable().optional(),
+    .optional()
+    .describe('Exceptions to safeMethodsOnly. The whole path with its query string has to match; * stands for one part of the path'),
+  stopErrorRate: z.number().min(0).max(1).nullable().optional().describe('Stops a run when more than this share of its requests fails (0-1)'),
 });
 export type Safety = z.infer<typeof SafetySchema>;
 
@@ -322,6 +319,34 @@ export const SiteInputSchema = z.object({
   datasets: z.record(z.string(), z.array(z.record(z.string(), z.any()))).optional(),
 });
 export type SiteInput = z.infer<typeof SiteInputSchema>;
+
+export const WorkflowInputSchema = z.object({
+  name: z.string().min(1).max(200),
+  description: z.string().optional(),
+  siteId: z.uuid().nullable().optional().describe('null = shared module for all sites'),
+  definition: WorkflowDefinitionSchema,
+  tags: z.array(z.string()).optional(),
+  status: z.enum(['draft', 'active', 'archived']).optional().describe('Default draft'),
+});
+
+export const PlanInputSchema = z.object({
+  name: z.string().min(1).max(200),
+  siteId: z.uuid(),
+  config: PlanConfigSchema,
+  notes: z.string().optional(),
+  schedule: z.string().nullable().optional().describe('Cron expression in the time zone of the server'),
+  status: z.enum(['draft', 'ready']).optional().describe('Default ready; only ready plans run on a schedule'),
+});
+
+/** What a caller can attach to a run it starts. */
+export const StartInputSchema = z.object({
+  externalRef: z.string().trim().min(1).max(200).optional().describe("The caller's own id for this run; it is returned, sent with webhooks and can be searched for"),
+});
+export interface StartOptions {
+  externalRef?: string;
+  /** Repeating a start with the same key answers with the first run instead of starting another one */
+  idempotencyKey?: string;
+}
 
 export const WEBHOOK_EVENTS = ['run.started', 'run.finished', 'run.failed', 'run.isolation', 'run.regression'] as const;
 export type WebhookEvent = (typeof WEBHOOK_EVENTS)[number];

@@ -14,7 +14,8 @@ A self-hosted load-testing platform on top of [k6](https://github.com/grafana/k6
 | `server/src/routes.ts` | REST routes + Better Auth handler mount + `/api/runs/:id/live` (SSE) |
 | `server/src/mcp.ts` | MCP server (Streamable HTTP, stateless). Tools call the same services as REST |
 | `server/src/lib/services.ts` | **All business logic** (sites, workflows, plans, runs, system). REST and MCP are thin wrappers |
-| `server/src/lib/endpoints.ts`, `lib/access.ts` | The scope every REST endpoint and MCP tool needs, and the caller of the current request (`currentAccess()`) |
+| `server/src/lib/endpoints.ts`, `lib/access.ts` | The scope every REST endpoint and MCP tool needs, request bodies and descriptions, and the caller of the current request (`currentAccess()`) |
+| `server/src/lib/openapi.ts`, `lib/responses.ts`, `docs/openapi.json` | OpenAPI document, generated from the endpoint table (`bun run openapi`) |
 | `server/src/lib/bootstrap.ts` | First admin and first API key at startup; restarts create nothing twice |
 | `server/src/lib/webhooks.ts`, `lib/outbound.ts` | Webhook events (read from the run rows into an outbox table), signing, retries and the rule which addresses may be called |
 | `server/src/lib/auth.ts`, `lib/mailer.ts`, `cli.ts` | Better Auth setup (2FA, rate limits, reset mail), optional SMTP with log fallback, admin CLI |
@@ -39,6 +40,7 @@ bun run typecheck            # tsc --noEmit
 bun run test                 # unit tests (bun test); TEST_DATABASE_URL=postgres://… adds the migration test
 bun run db:generate --name x # after editing src/db/schema.ts
 bun run db:check
+bun run openapi              # after changing an endpoint, a schema or lib/responses.ts
 
 # web
 cd web && bun install
@@ -57,6 +59,8 @@ BASE_URL=http://localhost:8080 TARGET_URL=http://target ADMIN_PASSWORD=… bun s
 BASE_URL=http://localhost:8080 TARGET_URL=http://target:8080 ADMIN_PASSWORD=… bun server/test/e2e/keys.ts
 # safety limits, measured at the tested server (same target, two workers)
 BASE_URL=http://localhost:8080 TARGET_URL=http://target:8080 ADMIN_PASSWORD=… bun server/test/e2e/safety.ts
+# REST answers against the OpenAPI document, idempotency keys (same target)
+BASE_URL=http://localhost:8080 TARGET_URL=http://target:8080 ADMIN_PASSWORD=… bun server/test/e2e/api.ts
 # webhooks (same target; start LoadLab with WEBHOOK_PRIVATE_HOSTS=target)
 BASE_URL=http://localhost:8080 TARGET_URL=http://target:8080 ADMIN_PASSWORD=… bun server/test/e2e/webhooks.ts
 # unattended install in its own stack
@@ -69,6 +73,7 @@ CI (`.github/workflows/ci.yml`) runs all of the above on every push and PR, then
 
 - **Language:** code, comments, logs, API errors and docs are English. UI text is English source strings wrapped in `t('…')` (or `msg('…')` inside constant arrays, translated at render). Add the Turkish entry to `web/src/locales/tr.ts` in the same change.
 - **Server-generated text** shown in the UI (stop reasons, warnings, breach reasons) is English; `tServer()` in `web/src/lib/i18n.tsx` translates the known patterns. If you change one of those strings on the server, update the pattern too.
+- **REST API:** describe a new route in `lib/endpoints.ts` with its body, query and response schema. The body and query are enforced, so keep them in step with the service. Then run `bun run openapi` and commit `docs/openapi.json`.
 - **Database:** change `src/db/schema.ts`, then generate a migration and commit both. Columns are camelCase in TS and snake_case in SQL (`casing: 'snake_case'`). In correlated subqueries written with `sql\`\`` on single-table selects, qualify the outer column explicitly (`"sites"."id"`): Drizzle does not qualify columns there.
 - **Environment:** never read `process.env` directly. Add new variables to the t3-env schema in `server/src/lib/config.ts` (shared) or `authEnv` in `lib/auth.ts` (API only), and document them in `.env.example` and the README. A secret also goes into the `withSecretFiles` list next to the schema, so `NAME_FILE` works.
 - **Business logic** goes in `services.ts` so REST and MCP behave the same. Throw `HttpError(status, message, details?)` for user-facing errors.

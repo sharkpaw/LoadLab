@@ -119,6 +119,12 @@ export const runs = pgTable(
     error: text(),
     logs: text(),
     isBaseline: boolean().notNull().default(false),
+    /** The caller's own id for this run */
+    externalRef: text(),
+    /** Hash of caller and Idempotency-Key, so a repeated request cannot start a second run */
+    idempotencyKey: text().unique(),
+    /** Hash of what was asked for; the same key with another request is an error */
+    idempotencyRequest: text(),
     /** Webhook events created so far: 0 = none, 1 = started, 2 = finished */
     notified: smallint().notNull().default(0),
     createdAt: createdAt(),
@@ -129,6 +135,7 @@ export const runs = pgTable(
     index().on(t.siteId, t.createdAt.desc()),
     index().on(t.status, t.createdAt),
     index().on(t.planId),
+    index().on(t.externalRef),
     index().on(t.createdAt).where(sql`notified < 2`),
     check('runs_status_check', sql`${t.status} IN ('queued', 'starting', 'running', 'stopping', 'completed', 'stopped', 'failed', 'canceled')`),
   ],

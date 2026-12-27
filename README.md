@@ -68,6 +68,7 @@ Plans also get pass/fail thresholds (p95, p99, error rate, check rate), auto-sto
 - Live charts over Server-Sent Events, a per-step latency table and status codes, plus a breakdown of where users dropped out.
 - **Stop** (graceful) and **Force stop**, queue cancellation and re-run.
 - Compare any two runs, or a run against the site's baseline.
+- **REST API:** everything the dashboard does, described in [OpenAPI](docs/openapi.json), with your own reference on each run and safe repeats (`Idempotency-Key`).
 - **Webhooks:** signed messages to another system when a test starts, ends, fails, leaks data or gets slower than the baseline.
 
 ## Screenshots

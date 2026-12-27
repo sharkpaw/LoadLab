@@ -125,6 +125,7 @@ function describeRun(run: RunRow, siteName: string) {
     siteName,
     planId: run.planId,
     trigger: run.trigger,
+    externalRef: run.externalRef,
     createdAt: run.createdAt,
     startedAt: run.startedAt,
     finishedAt: run.finishedAt,

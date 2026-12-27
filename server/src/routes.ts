@@ -8,9 +8,10 @@ import { user } from './db/schema.js';
 import { Fanout, keys, redis } from './lib/redis.js';
 import { harToWorkflow } from './lib/har.js';
 import { siteHosts } from './lib/compiler.js';
-import { WORKFLOW_DSL_DOC } from './lib/schemas.js';
+import { formatZodError, WORKFLOW_DSL_DOC, type StartOptions } from './lib/schemas.js';
 import { authorize, withAccess, type Access } from './lib/access.js';
 import { ENDPOINTS } from './lib/endpoints.js';
+import { buildOpenApi } from './lib/openapi.js';
 import * as svc from './lib/services.js';
 import * as hooks from './lib/webhooks.js';
 
@@ -68,6 +69,21 @@ async function requireAuth(req: FastifyRequest, reply: FastifyReply) {
   req.access = { id: session.user.id, name: session.user.email, scope: 'admin', siteIds: null };
 }
 
+/** Refuses requests that do not match the endpoint's entry, which is also what the OpenAPI document promises. */
+async function validate(req: FastifyRequest) {
+  const e = ENDPOINTS[endpointKey(req.method, req.routeOptions.url)];
+  for (const [schema, value] of [[e.lenient ? undefined : e.body, req.body ?? {}], [e.query, req.query]] as const) {
+    const res = schema?.safeParse(value);
+    if (res && !res.success) throw new svc.HttpError(400, 'Invalid request', formatZodError(res.error));
+  }
+}
+
+/** External reference and Idempotency-Key of a request that starts a run. */
+function startOptions(req: FastifyRequest): StartOptions {
+  const key = req.headers['idempotency-key'];
+  return { externalRef: (req.body as StartOptions | undefined)?.externalRef, idempotencyKey: Array.isArray(key) ? key.join() : key };
+}
+
 /** The endpoint table's key for a route; HEAD answers like GET. */
 export const endpointKey = (method: string, url: string | undefined) => `${method === 'HEAD' ? 'GET' : method} ${url}`;
 
@@ -88,6 +104,7 @@ export function registerRoutes(app: FastifyInstance) {
   app.register(async (api) => {
     api.addHook('preHandler', requireAuth);
     api.addHook('preHandler', async (req) => authorize(req.access!, ENDPOINTS[endpointKey(req.method, req.routeOptions.url)]));
+    api.addHook('preHandler', validate);
     // services.ts reads the caller from this context to keep site-limited keys to their sites
     api.addHook('onRoute', (route) => {
       const handler = route.handler;
@@ -143,6 +160,7 @@ export function registerRoutes(app: FastifyInstance) {
     });
 
     api.get('/api/overview', async () => svc.overview());
+    api.get('/api/openapi.json', async () => buildOpenApi());
     api.get('/api/dsl', async () => ({ doc: WORKFLOW_DSL_DOC }));
 
     // --- sites ---
@@ -176,7 +194,7 @@ export function registerRoutes(app: FastifyInstance) {
     api.post<{ Params: { id: string }; Body: { name?: string } }>('/api/workflows/:id/duplicate', async (req) => svc.duplicateWorkflow(req.params.id, 'panel', req.body?.name));
     api.get<{ Params: { id: string } }>('/api/workflows/:id/versions', async (req) => svc.workflowVersionList(req.params.id));
     api.post<{ Params: { id: string }; Body: { siteId: string; iterations?: number } }>('/api/workflows/:id/debug', async (req) =>
-      svc.debugWorkflow(req.params.id, req.body?.siteId, req.body?.iterations ?? 1),
+      svc.debugWorkflow(req.params.id, req.body?.siteId, req.body?.iterations ?? 1, startOptions(req)),
     );
 
     // --- plans ---
@@ -186,17 +204,17 @@ export function registerRoutes(app: FastifyInstance) {
     api.get<{ Params: { id: string } }>('/api/plans/:id', async (req) => svc.getPlan(req.params.id));
     api.put<{ Params: { id: string } }>('/api/plans/:id', async (req) => svc.updatePlan(req.params.id, req.body as any, 'panel'));
     api.delete<{ Params: { id: string } }>('/api/plans/:id', async (req) => svc.deletePlan(req.params.id));
-    api.post<{ Params: { id: string } }>('/api/plans/:id/start', async (req) => svc.startPlan(req.params.id, 'panel'));
+    api.post<{ Params: { id: string } }>('/api/plans/:id/start', async (req) => svc.startPlan(req.params.id, 'panel', startOptions(req)));
 
     // --- runs ---
-    api.get<{ Querystring: { siteId?: string; status?: string; planId?: string; limit?: string } }>('/api/runs', async (req) =>
+    api.get<{ Querystring: { siteId?: string; status?: string; planId?: string; externalRef?: string; limit?: string } }>('/api/runs', async (req) =>
       svc.listRuns({ ...req.query, limit: req.query.limit ? Number(req.query.limit) : undefined }),
     );
     api.get<{ Querystring: { a: string; b: string } }>('/api/runs/compare', async (req) => svc.compareRuns(req.query.a, req.query.b));
     api.get<{ Params: { id: string } }>('/api/runs/:id', async (req) => svc.getRun(req.params.id));
     api.get<{ Params: { id: string } }>('/api/runs/:id/metrics', async (req) => svc.runMetricsList(req.params.id));
     api.post<{ Params: { id: string }; Body: { force?: boolean } }>('/api/runs/:id/stop', async (req) => svc.stopRun(req.params.id, !!req.body?.force));
-    api.post<{ Params: { id: string } }>('/api/runs/:id/rerun', async (req) => svc.rerun(req.params.id, 'panel'));
+    api.post<{ Params: { id: string } }>('/api/runs/:id/rerun', async (req) => svc.rerun(req.params.id, 'panel', startOptions(req)));
     api.post<{ Params: { id: string } }>('/api/runs/:id/gate', async (req) => svc.regressionGate(req.params.id, req.body ?? {}));
     api.post<{ Params: { id: string }; Body: { value: boolean } }>('/api/runs/:id/baseline', async (req) => svc.setBaseline(req.params.id, req.body?.value !== false));
     api.delete<{ Params: { id: string } }>('/api/runs/:id', async (req) => svc.deleteRun(req.params.id));

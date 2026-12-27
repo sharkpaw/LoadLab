@@ -97,6 +97,28 @@ curl -X POST https://loadlab.example.com/api/tokens -H "Authorization: Bearer $A
 could do before. The migration sets this once and there is no default afterwards. Review them under Settings and
 replace them with narrower keys. `MCP_TOKEN` also has the `admin` scope. MCP clients that sign in with OAuth get `manage`.
 
+## Use the REST API
+
+`docs/openapi.json` describes every endpoint (OpenAPI 3.1), with the scope it needs (`x-scope`). A running server returns the
+document of its own version at `GET /api/openapi.json`. It is generated from the table that also enforces scopes and request
+bodies, and CI fails if it is out of date. Sign-in for the dashboard (`/api/auth/*`) is not part of it; use an API key.
+
+Start a test and connect it to your own records:
+
+```bash
+curl -X POST https://loadlab.example.com/api/plans/$PLAN_ID/start -H "Authorization: Bearer $KEY" \
+  -H 'Content-Type: application/json' -H "Idempotency-Key: deploy-4711" -d '{"externalRef":"deploy-4711"}'
+```
+
+- **`externalRef`** (up to 200 characters) is stored with the run, returned with it and sent with webhooks. `GET
+  /api/runs?externalRef=deploy-4711` finds it. It does not have to be unique.
+- **`Idempotency-Key`** makes a start safe to repeat after a timeout. The same key from the same caller returns the first run with
+  `"replayed": true` and starts nothing, even when requests arrive together or a new start would be refused by now. With
+  another plan or `externalRef` it answers 409. A key is valid as long as its run exists.
+
+Both also work for `POST /api/runs/{id}/rerun` and `POST /api/workflows/{id}/debug`, and as arguments of the MCP tool
+`start_test_plan`. Errors have the form `{"error":"…","details":[…]}`.
+
 ## Webhooks
 
 LoadLab can report runs to another system. Create a webhook under Settings or with a `manage` key:
@@ -114,7 +136,7 @@ POST /api/webhooks
 | `run.isolation` | A response contained the marker of another target. Sent in addition to `run.failed`. |
 | `run.regression` | A completed run is worse than the baseline **of the same plan** by the default limits of the regression gate. Sent in addition to `run.finished`. |
 
-**Content:** `id`, `event`, `createdAt` and `run` with names, ids, status, times and a summary (requests, error rate, rates, latency).
+**Content:** `id`, `event`, `createdAt` and `run` with names, ids, status, times, your `externalRef` and a summary (requests, error rate, rates, latency).
 Response bodies, log lines and error texts are never included. For a failed run, open `run.url` or read the run over the API.
 
 **Signature:** deliveries follow [Standard Webhooks](https://www.standardwebhooks.com). `webhook-signature` is `v1,` and the

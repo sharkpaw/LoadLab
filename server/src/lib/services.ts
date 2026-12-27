@@ -22,7 +22,7 @@ import {
   type SiteRow,
   type WorkflowRow,
 } from './compiler.js';
-import { formatZodError, RotateInputSchema, SiteInputSchema, TokenInputSchema, type PlanConfig, type SiteInput } from './schemas.js';
+import { formatZodError, RotateInputSchema, SiteInputSchema, TokenInputSchema, type PlanConfig, type SiteInput, type StartOptions } from './schemas.js';
 import { effectiveSafety, minutesOpen, startRefusal, type EffectiveSafety } from './safety.js';
 import { canUseSite, currentAccess, hasScope, SYSTEM, withAccess, type Access } from './access.js';
 import { HttpError } from './errors.js';
@@ -549,7 +549,38 @@ export async function previewPlan(siteId: string, cfg: unknown) {
   }
 }
 
-async function enqueueRun(opts: { site: SiteRow; planId: string | null; name: string; cfg: unknown; trigger: string }) {
+const sha256 = (...parts: (string | null)[]) => crypto.createHash('sha256').update(JSON.stringify(parts)).digest('hex');
+
+const startedColumns = { id: runs.id, name: runs.name, kind: runs.kind, status: runs.status, createdAt: runs.createdAt, externalRef: runs.externalRef };
+type StartedRow = Pick<typeof runs.$inferSelect, keyof typeof startedColumns>;
+const startedRun = (r: StartedRow, replayed: boolean) => ({ ...r, url: `${config.publicUrl}/runs/${r.id}`, replayed });
+type StartFields = Pick<typeof runs.$inferInsert, 'externalRef' | 'idempotencyKey' | 'idempotencyRequest'>;
+
+/**
+ * Starts a run, or answers with the run that the same caller already started with this key. `action` says what is started.
+ * The unique column decides between requests that arrive at the same time.
+ */
+async function startOnce(action: string, start: StartOptions, enqueue: (fields: StartFields) => Promise<StartedRow | null>) {
+  const externalRef = start.externalRef?.trim() || null;
+  if (start.idempotencyKey === undefined) return startedRun((await enqueue({ externalRef }))!, false);
+  if (!/^[\x21-\x7e]{1,200}$/.test(start.idempotencyKey)) throw new HttpError(400, 'Idempotency-Key must be 1 to 200 visible ASCII characters');
+  const idempotencyKey = sha256(currentAccess().id, start.idempotencyKey);
+  const idempotencyRequest = sha256(action, externalRef);
+  const existing = async () => {
+    const [r] = await db.select({ ...startedColumns, request: runs.idempotencyRequest }).from(runs).where(eq(runs.idempotencyKey, idempotencyKey));
+    if (!r) return null;
+    const { request, ...row } = r;
+    if (request !== idempotencyRequest) throw new HttpError(409, 'This Idempotency-Key was already used for a different request');
+    return startedRun(row, true);
+  };
+  const before = await existing();
+  if (before) return before;
+  const r = await enqueue({ externalRef, idempotencyKey, idempotencyRequest });
+  return r ? startedRun(r, false) : (await existing())!;
+}
+
+/** Returns null if another request with the same idempotency key was faster. */
+async function enqueueRun(opts: { site: SiteRow; planId: string | null; name: string; cfg: unknown; trigger: string; fields: StartFields }): Promise<StartedRow | null> {
   let compiled;
   try {
     compiled = await compileRun(opts.site, opts.cfg, loadWorkflow);
@@ -583,39 +614,47 @@ async function enqueueRun(opts: { site: SiteRow; planId: string | null; name: st
       planSnapshot: compiled.plan,
       shards,
       browser,
+      ...opts.fields,
     })
-    .returning({ id: runs.id, name: runs.name, kind: runs.kind, status: runs.status, createdAt: runs.createdAt });
+    .onConflictDoNothing({ target: runs.idempotencyKey })
+    .returning(startedColumns);
+  if (!r) return null;
   await redis.lpush(keys.queueWake, r.id);
   await redis.ltrim(keys.queueWake, 0, 50);
-  return { ...r, url: `${config.publicUrl}/runs/${r.id}` };
+  return r;
 }
 
-export async function startPlan(id: string, trigger: string) {
+export async function startPlan(id: string, trigger: string, start: StartOptions = {}) {
   const plan = await getPlan(id);
   const site = await siteRow(plan.siteId);
-  const res = await enqueueRun({ site, planId: plan.id, name: `${plan.name} · ${PROFILE_LABELS[plan.config.profile.kind] ?? plan.config.profile.kind}`, cfg: plan.config, trigger });
+  const name = `${plan.name} · ${PROFILE_LABELS[plan.config.profile.kind] ?? plan.config.profile.kind}`;
+  const res = await startOnce(`plan ${plan.id}`, start, (fields) => enqueueRun({ site, planId: plan.id, name, cfg: plan.config, trigger, fields }));
   if (plan.status === 'draft' && trigger === 'panel') await db.update(testPlans).set({ status: 'ready', updatedAt: now() }).where(eq(testPlans.id, id));
   return res;
 }
 
 /** Runs a single workflow with 1 VU / 1 iteration and a detailed trace. */
-export async function debugWorkflow(workflowId: string, siteId: string, iterations = 1) {
+export async function debugWorkflow(workflowId: string, siteId: string, iterations = 1, start: StartOptions = {}) {
   const wf = await getWorkflow(workflowId);
   const site = await siteRow(siteId);
-  return enqueueRun({
-    site,
-    planId: null,
-    name: `${wf.name} · Debug`,
-    cfg: { flows: [{ workflowId, weight: 1 }], profile: { kind: 'debug', iterations: Math.min(5, Math.max(1, iterations)) } },
-    trigger: 'panel',
-  });
+  return startOnce(`debug ${wf.id} ${site.id} ${iterations}`, start, (fields) =>
+    enqueueRun({
+      site,
+      planId: null,
+      name: `${wf.name} · Debug`,
+      cfg: { flows: [{ workflowId, weight: 1 }], profile: { kind: 'debug', iterations: Math.min(5, Math.max(1, iterations)) } },
+      trigger: 'panel',
+      fields,
+    }),
+  );
 }
 
-export async function rerun(runId: string, trigger: string) {
+export async function rerun(runId: string, trigger: string, start: StartOptions = {}) {
   const [r] = await db.select({ siteId: runs.siteId, planId: runs.planId, name: runs.name, planSnapshot: runs.planSnapshot }).from(runs).where(eq(runs.id, asUuid(runId, 'run'))).limit(1);
   if (!r) notFound('Run');
   checkSite(r.siteId, 'Run');
-  return enqueueRun({ site: await siteRow(r.siteId), planId: r.planId, name: r.name, cfg: r.planSnapshot, trigger });
+  const site = await siteRow(r.siteId);
+  return startOnce(`rerun ${runId.toLowerCase()}`, start, (fields) => enqueueRun({ site, planId: r.planId, name: r.name, cfg: r.planSnapshot, trigger, fields }));
 }
 
 // ---------------------------------------------------------------------------
@@ -631,6 +670,7 @@ const runListColumns = {
   kind: runs.kind,
   status: runs.status,
   trigger: runs.trigger,
+  externalRef: runs.externalRef,
   workerId: runs.workerId,
   shards: runs.shards,
   thresholdsPassed: runs.thresholdsPassed,
@@ -643,10 +683,11 @@ const runListColumns = {
   capacity: runs.capacity,
 };
 
-export async function listRuns(f: { siteId?: string; status?: string; planId?: string; limit?: number } = {}) {
+export async function listRuns(f: { siteId?: string; status?: string; planId?: string; externalRef?: string; limit?: number } = {}) {
   const conds: (SQL | undefined)[] = [ownSites(runs.siteId)];
   if (f.siteId) conds.push(eq(runs.siteId, asUuid(f.siteId, 'site')));
   if (f.planId) conds.push(eq(runs.planId, asUuid(f.planId, 'plan')));
+  if (f.externalRef) conds.push(eq(runs.externalRef, f.externalRef));
   if (f.status === 'active') conds.push(inArray(runs.status, ACTIVE_RUN_STATUSES));
   else if (f.status) conds.push(eq(runs.status, f.status as (typeof runs.$inferSelect)['status']));
   return db

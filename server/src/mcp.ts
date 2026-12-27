@@ -10,7 +10,7 @@ import * as svc from './lib/services.js';
 import { isAllowed, withAccess, type Access } from './lib/access.js';
 import { MCP_TOOLS } from './lib/endpoints.js';
 import { GateSchema } from './lib/gate.js';
-import { PROFILE_KINDS, SiteInputSchema, WORKFLOW_DSL_DOC } from './lib/schemas.js';
+import { PROFILE_KINDS, SiteInputSchema, StartInputSchema, WORKFLOW_DSL_DOC } from './lib/schemas.js';
 
 const PROFILE_DOC = `
 ## Test profiles (profile.kind)
@@ -88,6 +88,7 @@ function trimRun(r: any) {
     site: r.siteName,
     kind: r.kind,
     status: r.status,
+    externalRef: r.externalRef,
     stopReason: r.stopReason,
     error: r.error,
     createdAt: r.createdAt,
@@ -301,12 +302,12 @@ export function buildMcpServer(access: Access): McpServer {
 
   server.registerTool(
     'start_test_plan',
-    { title: 'Start test', description: 'Starts a test plan (if MCP_ALLOW_RUN=true on the server). Otherwise returns the panel link.', inputSchema: { id: z.string() } },
-    wrap(async ({ id }) => {
+    { title: 'Start test', description: 'Starts a test plan (if MCP_ALLOW_RUN=true on the server). Otherwise returns the panel link.', inputSchema: { id: z.string(), externalRef: StartInputSchema.shape.externalRef, idempotencyKey: z.string().optional().describe('repeat a start with the same key to get the first run instead of a second one') } },
+    wrap(async ({ id, externalRef, idempotencyKey }) => {
       if (!config.mcpAllowRun) {
         return { started: false, message: 'Starting tests via MCP is disabled. Please start it from the panel.', panelUrl: panel(`/plans/${id}`) };
       }
-      return { started: true, run: await svc.startPlan(id, 'mcp') };
+      return { started: true, run: await svc.startPlan(id, 'mcp', { externalRef, idempotencyKey }) };
     }),
   );
 

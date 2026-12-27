@@ -62,7 +62,7 @@ describe('endpoint table', () => {
     for (const [r, rule] of Object.entries(ENDPOINTS)) {
       if (!r.startsWith('GET ') && !harmless.includes(r)) expect([r, rule.scope]).not.toEqual([r, 'read']);
     }
-    for (const r of Object.keys(ENDPOINTS).filter((k) => /users|tokens/.test(k))) expect(ENDPOINTS[r]).toEqual({ scope: 'admin', allSites: true });
+    for (const r of Object.keys(ENDPOINTS).filter((k) => /users|tokens/.test(k))) expect(ENDPOINTS[r]).toMatchObject({ scope: 'admin', allSites: true });
   });
 });
 

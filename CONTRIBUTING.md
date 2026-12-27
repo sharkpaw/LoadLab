@@ -29,8 +29,9 @@ Project layout, commands and conventions are in [AGENTS.md](AGENTS.md).
    cd web && bun run build && bun run i18n:check
    ```
 4. Database changes: edit `server/src/db/schema.ts` and run `bun run db:generate --name <change>`. Commit the generated migration.
-5. UI text: wrap it in `t('…')` and add the Turkish translation to `web/src/locales/tr.ts`.
-6. Open a pull request against `main`. CI runs type checks, unit tests, the translation check, the build and an end-to-end test with Docker and k6.
+5. REST changes: describe the endpoint in `server/src/lib/endpoints.ts`, run `bun run openapi` and commit `docs/openapi.json`.
+6. UI text: wrap it in `t('…')` and add the Turkish translation to `web/src/locales/tr.ts`.
+7. Open a pull request against `main`. CI runs type checks, unit tests, the translation check, the build and an end-to-end test with Docker and k6.
 
 ## Adding a language
 

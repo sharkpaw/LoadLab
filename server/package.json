@@ -14,6 +14,8 @@
     "db:studio": "drizzle-kit studio",
     "db:check": "drizzle-kit check",
     "test": "bun test test/",
+    "openapi": "bun src/openapi.ts",
+    "openapi:check": "bun src/openapi.ts --check",
     "admin": "bun src/cli.ts"
   },
   "dependencies": {

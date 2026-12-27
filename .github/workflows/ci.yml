@@ -64,6 +64,10 @@ jobs:
             exit 1
           fi
 
+      - name: OpenAPI document is current
+        working-directory: server
+        run: bun run openapi:check
+
       - name: k6 runner syntax
         run: node --check server/k6/runner.js && node --check server/k6/safety.js
 
@@ -145,6 +149,14 @@ jobs:
           TARGET_URL: http://target-api:8080
           ADMIN_PASSWORD: ${{ env.SERVICE_PASSWORD_ADMIN }}
         run: bun test/e2e/safety.ts
+
+      - name: REST API and idempotency
+        working-directory: server
+        env:
+          BASE_URL: http://localhost:8080
+          TARGET_URL: http://target-api:8080
+          ADMIN_PASSWORD: ${{ env.SERVICE_PASSWORD_ADMIN }}
+        run: bun test/e2e/api.ts
 
       - name: Webhooks
         working-directory: server

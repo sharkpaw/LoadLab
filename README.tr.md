@@ -66,6 +66,8 @@ Planlara geçti/kaldı eşikleri (p95, p99, hata oranı, kontrol başarısı), o
 - Server-Sent Events ile canlı grafikler, adım bazında gecikme tablosu, durum kodları ve kullanıcıların hangi adımda takıldığı.
 - **Durdur** (kibar) ve **Zorla durdur**, kuyruktan iptal, tekrar çalıştırma.
 - Herhangi iki koşuyu ya da bir koşuyu sitenin referansıyla karşılaştırma.
+- **REST API:** panelin yaptığı her şey [OpenAPI](docs/openapi.json) belgesinde. Koşuya kendi kimliğinizi yazabilir, aynı isteği güvenle yineleyebilirsiniz (`Idempotency-Key`).
+- **Webhook'lar:** test başladığında, bittiğinde, başarısız olduğunda, veri sızdırdığında ya da referanstan yavaşladığında başka bir sisteme imzalı mesaj.
 
 ## Ekran görüntüleri
 

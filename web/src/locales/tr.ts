@@ -919,4 +919,5 @@ export const tr: Record<string, string> = {
   'Address': 'Adres',
   'HTTPS and a public host. Addresses inside the server’s own network are refused.': 'HTTPS ve herkese açık bir host. Sunucunun kendi ağındaki adresler reddedilir.',
   'Events': 'Olaylar',
+  'Reference: {ref}': 'Dış kimlik: {ref}',
 };

@@ -179,7 +179,7 @@ export default function RunDetailPage() {
             )}
           </span>
         }
-        subtitle={`${profileLabel(run.kind)} · ${sourceLabel(run.trigger)} · ${fmtDate(run.createdAt)}${run.shards > 1 ? ` · ${t('{n} workers', { n: run.shards })}` : run.workerId ? ` · ${run.workerId}` : ''}`}
+        subtitle={`${profileLabel(run.kind)} · ${sourceLabel(run.trigger)} · ${fmtDate(run.createdAt)}${run.shards > 1 ? ` · ${t('{n} workers', { n: run.shards })}` : run.workerId ? ` · ${run.workerId}` : ''}${run.externalRef ? ` · ${t('Reference: {ref}', { ref: run.externalRef })}` : ''}`}
         actions={
           live ? (
             <>
