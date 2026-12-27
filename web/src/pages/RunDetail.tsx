@@ -362,9 +362,11 @@ export default function RunDetailPage() {
             </ChartGroup>
           )}
 
-          <StepsTable steps={steps.filter((s) => s.dimension === 'target')} dimension={t('Targets')} />
-          <StepsTable steps={steps.filter((s) => s.dimension === 'tag')} dimension={t('Target tags')} />
-          <StepsTable steps={steps.filter((s) => !s.dimension)} />
+          <div className="space-y-4">
+            <StepsTable steps={steps.filter((s) => s.dimension === 'target')} dimension={t('Targets')} />
+            <StepsTable steps={steps.filter((s) => s.dimension === 'tag')} dimension={t('Target tags')} />
+            <StepsTable steps={steps.filter((s) => !s.dimension)} />
+          </div>
 
           {s && (
             <div className="mt-4 grid gap-4 lg:grid-cols-2">
