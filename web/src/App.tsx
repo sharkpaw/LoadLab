@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { BrowserRouter, NavLink, Navigate, Route, Routes, useNavigate } from 'react-router-dom';
-import { Activity, ClipboardList, Globe, LayoutDashboard, LogOut, Menu, Server, Settings, Workflow } from 'lucide-react';
+import { Activity, ClipboardList, Globe, Laptop, LayoutDashboard, LogOut, Menu, Server, Settings, Workflow } from 'lucide-react';
 import { api } from './lib/api';
 import { authClient } from './lib/auth';
 import { msg, t, useLang } from './lib/i18n';
@@ -22,6 +22,7 @@ import RunsPage from './pages/Runs';
 import RunDetailPage from './pages/RunDetail';
 import ComparePage from './pages/Compare';
 import SystemPage from './pages/System';
+import TestServersPage from './pages/TestServers';
 import SettingsPage from './pages/Settings';
 
 export interface Me {
@@ -39,6 +40,7 @@ const NAV = [
   { to: '/workflows', label: msg('Workflows'), icon: Workflow },
   { to: '/plans', label: msg('Test plans'), icon: ClipboardList },
   { to: '/runs', label: msg('Runs'), icon: Activity },
+  { to: '/test-servers', label: msg('Test servers'), icon: Laptop },
   { to: '/system', label: msg('System resources'), icon: Server },
   { to: '/settings', label: msg('Settings & MCP'), icon: Settings },
 ];
@@ -70,6 +72,12 @@ function Shell({ me, onLogout, onRefresh }: { me: Me; onLogout: () => void; onRe
             </NavLink>
           ))}
         </nav>
+        {'__LOADLAB_APP__' in window && (
+          <a href="loadlab://computer" className="mx-2 mb-2 flex items-center gap-2.5 rounded-md border border-line px-2.5 py-2 text-sm text-ink-2 hover:bg-surface-2 hover:text-ink">
+            <Laptop className="size-4" />
+            {t('This computer')}
+          </a>
+        )}
         <div className="space-y-2 border-t border-line px-4 py-3 text-xs text-ink-3">
           <div className="flex items-center justify-between gap-2">
             <LanguageSwitch />
@@ -112,6 +120,7 @@ function Shell({ me, onLogout, onRefresh }: { me: Me; onLogout: () => void; onRe
             <Route path="/runs" element={<RunsPage />} />
             <Route path="/runs/:id" element={<RunDetailPage />} />
             <Route path="/compare" element={<ComparePage />} />
+            <Route path="/test-servers" element={<TestServersPage />} />
             <Route path="/system" element={<SystemPage />} />
             <Route path="/settings" element={<SettingsPage me={me} onChange={onRefresh} />} />
             <Route path="*" element={<Navigate to="/" replace />} />

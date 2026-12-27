@@ -68,6 +68,7 @@ Plans also get pass/fail thresholds (p95, p99, error rate, check rate), auto-sto
 - Live charts over Server-Sent Events, a per-step latency table and status codes, plus a breakdown of where users dropped out.
 - **Stop** (graceful) and **Force stop**, queue cancellation and re-run.
 - Compare any two runs, or a run against the site's baseline.
+- **Test servers:** send the load from your own computer (desktop app) or another server (one Docker command), from several at once, or together with LoadLab. They only connect out to LoadLab, and results show where they came from. See [Test servers](docs/test-servers.md).
 - **REST API:** everything the dashboard does, described in [OpenAPI](docs/openapi.json), with your own reference on each run and safe repeats (`Idempotency-Key`).
 - **Webhooks:** signed messages to another system when a test starts, ends, fails, leaks data or gets slower than the baseline.
 
@@ -147,7 +148,7 @@ claude mcp add --transport http loadlab https://loadlab.example.com/mcp --header
 
 Clients that can neither do OAuth nor send headers can use `https://loadlab.example.com/mcp?token=ll_...`. Keep that URL private, because the key is part of it. OAuth needs an HTTPS `PUBLIC_URL` (plain HTTP only on `localhost`); turn it off with `MCP_OAUTH=false`.
 
-LoadLab exposes 25 tools: inspect a page, create, update or debug workflows, draft test plans, read run results and time series, compare runs, view site benchmarks and check system status. Everything an agent creates arrives as a **draft** under *Drafts awaiting review*. Letting MCP start tests directly requires `MCP_ALLOW_RUN=true`, which is off by default.
+LoadLab exposes 27 tools: inspect a page, create, update or debug workflows, draft test plans, read run results and time series, compare runs, view site benchmarks and check system status. Everything an agent creates arrives as a **draft** under *Drafts awaiting review*. Letting MCP start tests directly requires `MCP_ALLOW_RUN=true`, which is off by default.
 
 Example prompts:
 - *"Inspect my shop's home page and draft a workflow that opens a random product, where 30% sign in and 10% add to cart. Verify it with a debug run."*
@@ -161,14 +162,16 @@ Example prompts:
  AI agent (MCP) ▶   │ queue: Postgres (SKIP LOCKED) + Redis wake-up
                      ▼
                worker ×N (Bun) ── k6 + runner.js ─────────▶ your site
-                     │ k6 JSON output (FIFO) → per-second buckets, per-step histograms
+                     │ k6 JSON output → per-second buckets, per-step histograms      ▲
+                     │                                                               │
+                     │    test servers elsewhere (HTTPS to api) ── k6 + runner.js ───┘
                      ▼
                Postgres + Drizzle (sites, workflows, plans, runs, metrics, auth)
                Redis (live stream, stop signals, session cache, rate limits)
 ```
 
 - k6 runs **one generic script** (`server/k6/runner.js`) that interprets the workflow JSON. No code is generated per test.
-- Each worker runs one test at a time for clean measurements. Scale out with `WORKER_REPLICAS`: more tests in parallel, or one test split across workers (*Workers* in the plan). Workers on other machines can join as long as they reach the same Postgres and Redis.
+- Each worker runs one test at a time for clean measurements. Scale out with `WORKER_REPLICAS`: more tests in parallel, or one test split across workers (*Workers* in the plan). Other computers and servers join as [test servers](docs/test-servers.md), which need no access to Postgres or Redis.
 - The worker tracks k6's own CPU and warns when the load generator saturates or when iterations are dropped.
 
 ## Security
@@ -179,6 +182,7 @@ Example prompts:
 - **Target safety:** tests can only reach the site's base URL host and its `allowedHosts`. This is enforced both when a plan is compiled and inside k6 at runtime. VUs, rate and duration are capped by `MAX_VUS`, `MAX_RATE` and `MAX_DURATION_SEC`.
 - **Live systems:** mark a site as live and its tests are slow, short and read-only by default, stop by themselves when requests fail, and can be limited to quiet hours. See [Test live systems safely](docs/managed-install.md#test-live-systems-safely).
 - **MCP access:** OAuth 2.1 with PKCE, explicit consent and tokens bound to the `/mcp` resource, or revocable API keys stored only as SHA-256 hashes.
+- **Test servers** run only signed, compiled tests against hosts their owner approved; private networks are closed by default. See [Test servers](docs/test-servers.md#security).
 - **API keys** have a scope (`read`, `run`, `manage`, `admin`) and can be limited to sites and expire. See [Run LoadLab from another system](docs/managed-install.md).
 
 ### Admin CLI (server terminal)
@@ -210,6 +214,7 @@ All variables are validated at startup with [t3-env](https://github.com/t3-oss/t
 | `PUBLIC_URL` | `SERVICE_URL_LOADLAB` | Public URL of the dashboard (cookies, origin checks, MCP links) |
 | `TRUSTED_ORIGINS` | — | Extra dashboard origins, comma-separated |
 | `TRUST_PROXY_HOPS` | `1` | Reverse proxies in front of the API (`0` if exposed directly) |
+| `TEST_SERVER_IMAGE` | the release image | Image in the command that *Add test server* shows |
 | `WORKER_REPLICAS` | `1` | Number of workers: tests that can run in parallel, and the most a single test can be split across |
 | `BROWSER_WORKER_REPLICAS` | `0` | Workers with Chromium for browser workflows (`worker-browser` service; the image is about 1 GB larger, each browser VU needs about half a CPU core and 200 MB) |
 | `MAX_BROWSER_VUS` | `5` | Most browser VUs a test may use |
@@ -249,6 +254,7 @@ Project layout and conventions: [AGENTS.md](AGENTS.md).
 | ✅ | English and Turkish UI |
 | ✅ | Coolify-ready compose, multi-arch images, CI with end-to-end tests |
 | ✅ | Distributed runs (one test across several workers) |
+| ✅ | Test servers: load from other computers and servers, with a desktop app for macOS |
 | ⬜ | Browser-level steps (k6 browser) for front-end metrics |
 | ✅ | Signed webhooks for run results, leaks and regressions |
 | ⬜ | Notifications by Slack or e-mail |

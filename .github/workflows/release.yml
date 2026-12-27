@@ -43,6 +43,7 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          build-args: TEST_SERVER_IMAGE=${{ env.IMAGE }}:${{ steps.meta.outputs.version }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -64,7 +65,9 @@ jobs:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
-          build-args: BROWSER=true
+          build-args: |
+            BROWSER=true
+            TEST_SERVER_IMAGE=${{ env.IMAGE }}:${{ steps.meta.outputs.version }}
           tags: ${{ steps.meta-browser.outputs.tags }}
           labels: ${{ steps.meta-browser.outputs.labels }}
           cache-from: type=gha,scope=browser

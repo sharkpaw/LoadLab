@@ -10,7 +10,8 @@ import * as svc from './lib/services.js';
 import { isAllowed, withAccess, type Access } from './lib/access.js';
 import { MCP_TOOLS } from './lib/endpoints.js';
 import { GateSchema } from './lib/gate.js';
-import { PROFILE_KINDS, SiteInputSchema, StartInputSchema, WORKFLOW_DSL_DOC } from './lib/schemas.js';
+import { listTestServers } from './lib/gateway.js';
+import { PROFILE_KINDS, RunOnSchema, SiteInputSchema, StartInputSchema, WORKFLOW_DSL_DOC } from './lib/schemas.js';
 
 const PROFILE_DOC = `
 ## Test profiles (profile.kind)
@@ -67,7 +68,7 @@ const autoStopSchema = z
   .object({ enabled: z.boolean().optional(), p95Ms: z.number().optional(), errorRate: z.number().optional(), windowSec: z.number().int().optional(), graceSec: z.number().int().optional() })
   .optional();
 const optionsSchema = z
-  .object({ httpTimeoutSec: z.number().int().optional(), insecureSkipTLSVerify: z.boolean().optional(), userAgent: z.string().optional(), gracefulStopSec: z.number().int().optional(), workers: z.number().int().optional(), browserVus: z.number().int().optional() })
+  .object({ httpTimeoutSec: z.number().int().optional(), insecureSkipTLSVerify: z.boolean().optional(), userAgent: z.string().optional(), gracefulStopSec: z.number().int().optional(), workers: z.number().int().optional(), browserVus: z.number().int().optional(), runOn: RunOnSchema.optional() })
   .optional();
 
 function planConfig(a: any) {
@@ -332,6 +333,12 @@ export function buildMcpServer(access: Access): McpServer {
       const k = step ?? Math.max(1, Math.ceil(m.length / 120));
       return m.filter((_, i) => i % k === 0).map((r: any) => ({ t: r.t, vus: r.vus, rps: r.rps, p95: r.p95, p99: r.p99, errRate: r.err_rate, resource: r.resource }));
     }),
+  );
+
+  server.registerTool(
+    'list_test_servers',
+    { title: 'Test servers', description: "Computers and other servers that can run tests, with status, labels, location and how many users they can generate. A plan uses them with options.runOn: { testServers: [ids] } or { label, count }, plus loadlab: true to include LoadLab's own workers.", inputSchema: {}, annotations: { readOnlyHint: true } },
+    wrap(async () => listTestServers()),
   );
 
   server.registerTool('stop_run', { title: 'Stop test', description: 'Stops a running or queued test.', inputSchema: { id: z.string() } }, wrap(async ({ id }) => svc.stopRun(id)));

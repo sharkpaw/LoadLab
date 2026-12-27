@@ -7,7 +7,7 @@ import { and, asc, count, desc, eq, getTableColumns, gt, inArray, isNotNull, isN
 import type { PgColumn } from 'drizzle-orm/pg-core';
 import { config } from './config.js';
 import { db, pool } from './db.js';
-import { keys, redis } from './redis.js';
+import { keys, redis, signal } from './redis.js';
 import { ACTIVE_RUN_STATUSES, LIVE_RUN_STATUSES, apiTokens, runMetrics, runs, settings, sites, testPlans, workflowVersions, workflows } from '../db/schema.js';
 import {
   CompileError,
@@ -19,6 +19,7 @@ import {
   parseWorkflowDefinition,
   siteHosts,
   compileTargets,
+  type RunnerConfig,
   type SiteRow,
   type WorkflowRow,
 } from './compiler.js';
@@ -26,6 +27,8 @@ import { formatZodError, RotateInputSchema, SiteInputSchema, TokenInputSchema, t
 import { effectiveSafety, minutesOpen, startRefusal, type EffectiveSafety } from './safety.js';
 import { canUseSite, currentAccess, hasScope, SYSTEM, withAccess, type Access } from './access.js';
 import { HttpError } from './errors.js';
+import { comparisonWarnings, differentPlaces } from './origin.js';
+import { pick, rememberWanted, testServerStates } from './test-servers.js';
 
 export { HttpError };
 
@@ -190,6 +193,7 @@ export async function siteBenchmark(siteId: string) {
       rpsPeak: summaryNum('rpsPeak'),
       errorRate: summaryNum('errorRate'),
       requests: summaryNum('requests'),
+      origin: sql<{ name: string }[] | null>`${runs.summary}->'origin'`,
       maxVus: summaryNum('maxVus'),
       durationSec: summaryNum('durationSec'),
     })
@@ -553,7 +557,7 @@ export async function previewPlan(siteId: string, cfg: unknown) {
   const site = await siteRow(siteId);
   try {
     const { runner, plan } = await compileRun(site, cfg, loadWorkflow);
-    return { ok: true, errors: [], plan, meta: runner.meta, workersOnline: await onlineWorkers(), browserWorkersOnline: await onlineWorkers(true), options: runner.options, flows: runner.flows.map((f) => ({ name: f.name, engine: f.engine, weight: f.weight, requests: countRequests(f.steps) })) };
+    return { ok: true, errors: [], placement: runner.meta.testServers ? (await placementProblems(plan, runner)).reasons : [], plan, meta: runner.meta, workersOnline: await onlineWorkers(), browserWorkersOnline: await onlineWorkers(true), options: runner.options, flows: runner.flows.map((f) => ({ name: f.name, engine: f.engine, weight: f.weight, requests: countRequests(f.steps) })) };
   } catch (e) {
     if (e instanceof CompileError) return { ok: false, errors: e.errors };
     throw e;
@@ -590,6 +594,21 @@ async function startOnce(action: string, start: StartOptions, enqueue: (fields: 
   return r ? startedRun(r, false) : (await existing())!;
 }
 
+async function placementProblems(plan: PlanConfig, runner: RunnerConfig) {
+  const { testServers: ids = [], label } = plan.options.runOn!;
+  const states = await testServerStates();
+  return { states, reasons: pick(states, { ids, label, count: runner.meta.testServers }, runner).reasons };
+}
+
+/** Refuses a run that its test servers could not take now. That they are busy is fine: the run waits for them. */
+async function checkTestServers(plan: PlanConfig, runner: RunnerConfig, siteName: string) {
+  const { testServers: ids = [], label } = plan.options.runOn!;
+  const { reasons, states } = await placementProblems(plan, runner);
+  if (!reasons.length) return;
+  await rememberWanted(states.filter((s) => (label ? s.labels.includes(label) : ids.includes(s.id))), runner.allowedHosts, siteName);
+  throw new HttpError(409, reasons[0], reasons.length > 1 ? reasons.slice(1) : undefined);
+}
+
 /** Returns null if another request with the same idempotency key was faster. */
 async function enqueueRun(opts: { site: SiteRow; planId: string | null; name: string; cfg: unknown; trigger: string; fields: StartFields }): Promise<StartedRow | null> {
   let compiled;
@@ -601,10 +620,14 @@ async function enqueueRun(opts: { site: SiteRow; planId: string | null; name: st
   }
   const refused = startRefusal(compiled.runner.meta.safety, compiled.runner.meta.estDurationSec);
   if (refused) throw new HttpError(409, refused);
-  const shards = compiled.runner.meta.shards;
-  if (shards > 1) {
+  const { shards, testServers } = compiled.runner.meta;
+  if (testServers) await checkTestServers(compiled.plan, compiled.runner, opts.site.name);
+  const own = shards - testServers;
+  if (own > 1 || testServers) {
     const online = await onlineWorkers();
-    if (shards > online) throw new HttpError(409, `This test needs ${shards} workers, but only ${online} are online`);
+    if (own > online) throw new HttpError(409, `This test needs ${own} workers, but only ${online} are online`);
+    // even without load of its own, LoadLab has to collect the results
+    if (!online) throw new HttpError(409, 'No worker of LoadLab is online to collect the results');
   }
   const browser = compiled.runner.meta.browserVus > 0;
   if (browser) {
@@ -624,14 +647,18 @@ async function enqueueRun(opts: { site: SiteRow; planId: string | null; name: st
       config: compiled.runner,
       planSnapshot: compiled.plan,
       shards,
+      testServerCount: testServers,
+      testServerIds: compiled.plan.options.runOn?.testServers ?? [],
+      testServerLabel: compiled.plan.options.runOn?.label ?? null,
       browser,
       ...opts.fields,
     })
     .onConflictDoNothing({ target: runs.idempotencyKey })
     .returning(startedColumns);
   if (!r) return null;
-  await redis.lpush(keys.queueWake, r.id);
-  await redis.ltrim(keys.queueWake, 0, 50);
+  const wake = own ? keys.queueWake : keys.remoteWake;
+  await redis.lpush(wake, r.id);
+  await redis.ltrim(wake, 0, 50);
   return r;
 }
 
@@ -684,6 +711,9 @@ const runListColumns = {
   externalRef: runs.externalRef,
   workerId: runs.workerId,
   shards: runs.shards,
+  testServerCount: runs.testServerCount,
+  testServerIds: runs.testServerIds,
+  testServerLabel: runs.testServerLabel,
   thresholdsPassed: runs.thresholdsPassed,
   stopReason: runs.stopReason,
   error: runs.error,
@@ -791,7 +821,7 @@ export async function stopRun(id: string, force = false) {
     .update(runs)
     .set({ status: 'stopping', stopReason: sql`COALESCE(${runs.stopReason}, 'Stopped by user')` })
     .where(and(eq(runs.id, id), inArray(runs.status, ['starting', 'running'])));
-  await redis.publish(keys.control(id), force ? 'kill' : 'stop');
+  await signal(id, force ? 'kill' : 'stop');
   return { ok: true, status: 'stopping' };
 }
 
@@ -827,6 +857,8 @@ export async function regressionGate(id: string, input: unknown) {
   if ([current, reference].some((r) => r.status !== 'completed' || r.kind === 'debug' || !r.summary?.requests)) {
     throw new HttpError(409, 'Gate requires two completed load runs with requests');
   }
+  const elsewhere = differentPlaces(reference.summary, current.summary);
+  if (elsewhere) throw new HttpError(409, `These runs cannot be compared: they were sent from different places (${elsewhere})`);
   return { id, baselineId: reference.id, ...evaluateGate(reference.summary!, current.summary!, limits) };
 }
 
@@ -853,7 +885,7 @@ export async function compareRuns(a: string, b: string) {
     delta[k] = x !== null && y !== null && x !== 0 ? Math.round(((y - x) / x) * 1000) / 10 : null;
   }
   const side = (r: Record<string, any>, metrics: unknown, kpi: typeof ka): Record<string, any> => ({ ...r, logs: undefined, metrics, kpi });
-  return { a: side(ra, ma, ka), b: side(rb, mb, kb), deltaPct: delta };
+  return { a: side(ra, ma, ka), b: side(rb, mb, kb), deltaPct: delta, warnings: comparisonWarnings(ra.summary, rb.summary) };
 }
 
 // ---------------------------------------------------------------------------
@@ -1161,7 +1193,7 @@ async function runJanitor() {
       .where(and(eq(runs.id, o.id), inArray(runs.status, LIVE_RUN_STATUSES)));
     await redis.publish(keys.live(o.id), JSON.stringify({ type: 'status', data: { status: 'failed', done: true } }));
     // helpers of a distributed run would otherwise keep sending load
-    await redis.publish(keys.control(o.id), 'kill');
+    await signal(o.id, 'kill');
   }
   // hourly retention policy
   if (Date.now() - lastRetention > 3600_000) {

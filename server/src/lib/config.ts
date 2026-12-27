@@ -1,48 +1,14 @@
-import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createEnv } from '@t3-oss/env-core';
 import { z } from 'zod';
+import { onInvalidEnv, withSecretFiles } from './env.js';
+
+export { onInvalidEnv, withSecretFiles };
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // src/lib -> package root
 const root = path.resolve(here, '..', '..');
-
-/** Prints every invalid variable and exits, so a misconfigured container stops instead of half-working. */
-export function onInvalidEnv(issues: readonly { message: string; path?: readonly (PropertyKey | { key: PropertyKey })[] }[]): never {
-  const lines = issues.map((i) => {
-    const key = i.path?.map((p) => (typeof p === 'object' ? String(p.key) : String(p))).join('.') ?? '?';
-    return `  - ${key}: ${i.message}`;
-  });
-  console.error(`Invalid environment variables:\n${lines.join('\n')}\nSee .env.example for the full list.`);
-  process.exit(1);
-}
-
-/**
- * Secrets can come from files (Docker and Kubernetes secrets): NAME_FILE=/run/secrets/x sets NAME.
- * The values are not copied into process.env, so child processes and `docker inspect` don't show them.
- */
-export function withSecretFiles(source: NodeJS.ProcessEnv, names: readonly string[]): NodeJS.ProcessEnv {
-  const out = { ...source };
-  const issues: { message: string; path: string[] }[] = [];
-  for (const name of names) {
-    const file = source[`${name}_FILE`];
-    if (!file) continue;
-    const fail = (message: string) => issues.push({ message, path: [`${name}_FILE`] });
-    if (source[name]) {
-      fail(`cannot be used together with ${name}`);
-      continue;
-    }
-    try {
-      out[name] = readFileSync(file, 'utf8').replace(/\r?\n$/, '');
-      if (!out[name]) fail(`${file} is empty`);
-    } catch (err) {
-      fail(`cannot read ${file} (${(err as NodeJS.ErrnoException).code ?? 'error'})`);
-    }
-  }
-  if (issues.length) onInvalidEnv(issues);
-  return out;
-}
 
 /** Puts a separately supplied password into the connection string. */
 export function withPassword(databaseUrl: string, password: string | undefined): string {
@@ -81,6 +47,8 @@ export const env = createEnv({
     SMTP_USER: z.string().optional(),
     SMTP_PASS: z.string().optional(),
     SMTP_FROM: z.string().default('LoadLab <no-reply@localhost>'),
+    /** Image in the command that "Add test server" shows; release images name themselves here */
+    TEST_SERVER_IMAGE: z.string().default('ghcr.io/sharkpaw/loadlab:latest'),
     K6_BIN: z.string().default('k6'),
     RUNNER_PATH: z.string().default(path.join(root, 'k6', 'runner.js')),
     WEB_DIST: z.string().default(path.resolve(root, '..', 'web', 'dist')),
@@ -125,6 +93,7 @@ export const config = {
   /** OAuth 2.1 sign-in for MCP clients. Needs an HTTPS PUBLIC_URL (plain HTTP only on localhost). */
   mcpOAuth: env.MCP_OAUTH && /^(https:\/\/|http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$))/.test(env.PUBLIC_URL ?? 'http://localhost:8080'),
   mcpResource: `${trimSlash(env.PUBLIC_URL ?? 'http://localhost:8080')}/mcp`,
+  testServerImage: env.TEST_SERVER_IMAGE,
   k6Bin: env.K6_BIN,
   browserPath: env.K6_BROWSER_EXECUTABLE_PATH,
   runnerPath: env.RUNNER_PATH,

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { SCOPES } from './access.js';
-import { PlanConfigSchema, SafetySchema, TargetSchema, WEBHOOK_EVENTS, WorkflowDefinitionSchema } from './schemas.js';
+import { PlanConfigSchema, SafetySchema, TargetSchema, TEST_SERVER_KINDS, WEBHOOK_EVENTS, WorkflowDefinitionSchema } from './schemas.js';
 
 // What the REST API answers, for the OpenAPI document. test/e2e/openapi.ts compares these with real answers.
 // Objects are open: new fields can appear at any time.
@@ -102,7 +102,10 @@ const run = {
   trigger: z.string(),
   externalRef: nullable(z.string()),
   workerId: nullable(z.string()),
-  shards: num,
+  shards: num.describe('Machines the run is split across'),
+  testServerCount: num.describe('How many of them are test servers'),
+  testServerIds: z.array(id),
+  testServerLabel: nullable(z.string()),
   thresholdsPassed: nullable(z.boolean()),
   stopReason: nullable(z.string()),
   error: nullable(z.string()),
@@ -124,6 +127,8 @@ export const RunSummary = z.looseObject({
   steps: z.array(z.looseObject({ flow: z.string(), step: z.string(), count: num })),
   thresholds: z.array(z.looseObject({ metric: z.string(), expr: z.string(), ok: z.boolean() })),
   warnings: z.array(z.string()),
+  origin: z.array(z.looseObject({ kind: z.enum(['loadlab', ...TEST_SERVER_KINDS]), id: nullable(id), name: z.string(), location: z.string() })).optional().describe('Where the load came from'),
+  network: nullable(z.looseObject({ connectMs: nullable(num) })).optional().describe('Median time to open a connection from there to the site'),
   isolation: z.looseObject({ target: z.string(), foreign: z.string(), flow: z.string(), step: z.string(), method: z.string() }).optional().describe('Data of another target was seen'),
 });
 export const Run = z.looseObject({ ...run, summary: nullable(RunSummary), logs: nullable(z.string()), plan: z.record(z.string(), z.unknown()), flows: z.array(z.looseObject({ name: z.string(), weight: num, workflowId: z.string() })) });
@@ -147,7 +152,7 @@ export const Gate = z.looseObject({
   passed: z.boolean(),
   checks: z.array(z.looseObject({ key: z.string(), reference: num.optional(), current: num.optional(), limit: num, delta: nullable(num), missing: z.boolean(), passed: z.boolean() })),
 });
-export const Comparison = z.looseObject({ a: z.looseObject({ id }), b: z.looseObject({ id }), deltaPct: z.record(z.string(), nullable(num)) });
+export const Comparison = z.looseObject({ a: z.looseObject({ id }), b: z.looseObject({ id }), deltaPct: z.record(z.string(), nullable(num)), warnings: z.array(z.string()).describe('Reasons not to trust the difference') });
 export const Benchmark = z.looseObject({
   site: Site,
   runs: z.array(z.looseObject({ id, name: z.string(), kind: z.string(), createdAt: time, rpsAvg: nullable(num), errorRate: nullable(num) })),
@@ -192,6 +197,35 @@ export const Delivery = z.looseObject({
   error: nullable(z.string()),
   createdAt: time,
   finishedAt: nullable(time),
+});
+
+export const TestServer = z.looseObject({
+  id,
+  name: z.string(),
+  kind: z.enum(TEST_SERVER_KINDS),
+  location: z.string(),
+  labels: z.array(z.string()),
+  status: z.enum(['waiting', 'offline', 'outdated', 'busy', 'paused', 'idle']).describe('waiting = not connected yet; outdated = has other k6 scripts than this LoadLab'),
+  online: z.boolean(),
+  pairingExpiresAt: nullable(time),
+  version: nullable(z.string()),
+  platform: nullable(z.string()),
+  cores: nullable(num).describe('Cores that tests may use'),
+  cpuPct: nullable(num).describe('How busy the whole machine is'),
+  memTotal: nullable(num),
+  memUsed: nullable(num),
+  maxVus: nullable(num).describe('The most users it can generate'),
+  latencyMs: nullable(num),
+  hosts: z.array(z.looseObject({ host: z.string(), private: z.boolean() })).describe('Hosts its owner lets tests reach; empty for site-limited keys'),
+  run: nullable(z.looseObject({ id, name: z.string() })),
+  lastSeenAt: nullable(time),
+  createdAt: time,
+});
+export const NewTestServer = TestServer.extend({
+  code: nullable(z.string()).describe('One-time pairing code'),
+  key: nullable(z.string()).describe('Permanent key, shown only in this answer'),
+  publicUrl: z.string().describe('Address the test server connects to'),
+  image: z.string().describe('Container image of a test server with the version of this LoadLab'),
 });
 
 export const Settings = z.looseObject({ metricsRetentionDays: num, runsRetentionDays: num });

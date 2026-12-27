@@ -28,6 +28,7 @@ Project layout, commands and conventions are in [AGENTS.md](AGENTS.md).
    cd server && bun run typecheck && bun run test
    cd web && bun run build && bun run i18n:check
    ```
+   For changes in `desktop/`: `cd desktop && bun run test` (see [desktop/README.md](desktop/README.md)).
 4. Database changes: edit `server/src/db/schema.ts` and run `bun run db:generate --name <change>`. Commit the generated migration.
 5. REST changes: describe the endpoint in `server/src/lib/endpoints.ts`, run `bun run openapi` and commit `docs/openapi.json`.
 6. UI text: wrap it in `t('…')` and add the Turkish translation to `web/src/locales/tr.ts`.

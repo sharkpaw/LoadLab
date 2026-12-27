@@ -5,12 +5,14 @@ import { auth } from './lib/auth.js';
 import { count, eq, sql } from 'drizzle-orm';
 import { db } from './lib/db.js';
 import { user } from './db/schema.js';
+import type { TestServerRow } from './lib/test-servers.js';
 import { Fanout, keys, redis } from './lib/redis.js';
 import { harToWorkflow } from './lib/har.js';
 import { siteHosts } from './lib/compiler.js';
 import { formatZodError, WORKFLOW_DSL_DOC, type StartOptions } from './lib/schemas.js';
 import { authorize, withAccess, type Access } from './lib/access.js';
-import { ENDPOINTS } from './lib/endpoints.js';
+import { AGENT_ENDPOINTS, ENDPOINTS } from './lib/endpoints.js';
+import * as gateway from './lib/gateway.js';
 import { buildOpenApi } from './lib/openapi.js';
 import * as svc from './lib/services.js';
 import * as hooks from './lib/webhooks.js';
@@ -22,6 +24,7 @@ declare module 'fastify' {
   interface FastifyRequest {
     user?: { id: string; email: string; name: string; twoFactorEnabled?: boolean | null };
     access?: Access;
+    testServer?: TestServerRow;
   }
 }
 
@@ -71,7 +74,8 @@ async function requireAuth(req: FastifyRequest, reply: FastifyReply) {
 
 /** Refuses requests that do not match the endpoint's entry, which is also what the OpenAPI document promises. */
 async function validate(req: FastifyRequest) {
-  const e = ENDPOINTS[endpointKey(req.method, req.routeOptions.url)];
+  const key = endpointKey(req.method, req.routeOptions.url);
+  const e = ENDPOINTS[key] ?? AGENT_ENDPOINTS[key];
   for (const [schema, value] of [[e.lenient ? undefined : e.body, req.body ?? {}], [e.query, req.query]] as const) {
     const res = schema?.safeParse(value);
     if (res && !res.success) throw new svc.HttpError(400, 'Invalid request', formatZodError(res.error));
@@ -99,6 +103,22 @@ export function registerRoutes(app: FastifyInstance) {
     const check = (p: Promise<unknown>) => Promise.race([p.then(() => true), new Promise<false>((r) => setTimeout(() => r(false), 2000))]).catch(() => false);
     const [postgres, cache] = await Promise.all([check(db.execute(sql`SELECT 1`)), check(redis.ping())]);
     return reply.code(postgres && cache ? 200 : 503).send({ ok: postgres && cache, postgres, redis: cache });
+  });
+
+  // Test servers: their key works here and nowhere else, and an API key or a session does not work here
+  app.register(async (agent) => {
+    agent.addHook('preHandler', async (req) => {
+      if (AGENT_ENDPOINTS[endpointKey(req.method, req.routeOptions.url)].open) return;
+      req.testServer = await gateway.authenticate(req.headers.authorization);
+    });
+    agent.addHook('preHandler', validate);
+    agent.post<{ Body: Parameters<typeof gateway.pair>[0] }>('/api/agent/pair', { bodyLimit: 64 * 1024 }, async (req) => gateway.pair(req.body, req.ip));
+    // once a second per test server: not worth a line in the log
+    agent.post<{ Body: Parameters<typeof gateway.poll>[1] }>('/api/agent/poll', { bodyLimit: 256 * 1024, logLevel: 'warn' }, async (req, reply) => {
+      const closed = new Promise<void>((resolve) => reply.raw.once('close', resolve));
+      return gateway.poll(req.testServer!, req.body, fanout, closed);
+    });
+    agent.post<{ Params: { id: string }; Body: Parameters<typeof gateway.events>[2] }>('/api/agent/runs/:id/events', { bodyLimit: 8 * 1024 * 1024, logLevel: 'warn' }, async (req) => gateway.events(req.testServer!, req.params.id, req.body));
   });
 
   app.register(async (api) => {
@@ -246,6 +266,14 @@ export function registerRoutes(app: FastifyInstance) {
     api.post<{ Params: { id: string } }>('/api/webhooks/:id/secret', async (req) => hooks.rotateWebhookSecret(req.params.id));
     api.post<{ Params: { id: string } }>('/api/webhooks/:id/test', async (req) => hooks.testWebhook(req.params.id));
     api.get<{ Params: { id: string } }>('/api/webhooks/:id/deliveries', async (req) => hooks.webhookDeliveryList(req.params.id));
+
+    // --- test servers ---
+    api.get('/api/test-servers', async () => gateway.listTestServers());
+    api.post('/api/test-servers', async (req) => gateway.createTestServer(req.body));
+    api.get<{ Params: { id: string } }>('/api/test-servers/:id', async (req) => gateway.getTestServer(req.params.id));
+    api.put<{ Params: { id: string } }>('/api/test-servers/:id', async (req) => gateway.updateTestServer(req.params.id, req.body));
+    api.post<{ Params: { id: string } }>('/api/test-servers/:id/pairing', async (req) => gateway.newPairing(req.params.id));
+    api.delete<{ Params: { id: string } }>('/api/test-servers/:id', async (req) => gateway.deleteTestServer(req.params.id));
 
     // --- system ---
     api.get('/api/system', async () => svc.systemStatus());

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import Fastify from 'fastify';
 import { authorize, canUseSite, currentAccess, SCOPES, withAccess, type Access } from '../src/lib/access';
-import { ENDPOINTS, MCP_TOOLS } from '../src/lib/endpoints';
+import { AGENT_ENDPOINTS, ENDPOINTS, MCP_TOOLS } from '../src/lib/endpoints';
 import { buildMcpServer } from '../src/mcp';
 import { endpointKey, registerRoutes } from '../src/routes';
 
@@ -48,11 +48,18 @@ describe('endpoint table', () => {
     await app.ready();
     // these answer without requireAuth: Better Auth has its own rules, the health endpoints tell nothing
     const open = [...routes].filter((r) => /^\w+ (\/api\/auth\/\*|\/\.well-known\/\*|\/api\/(health|ready))$/.test(r));
-    expect([...routes].filter((r) => !open.includes(r)).sort()).toEqual(Object.keys(ENDPOINTS).sort());
+    expect([...routes].filter((r) => !open.includes(r)).sort()).toEqual(Object.keys({ ...ENDPOINTS, ...AGENT_ENDPOINTS }).sort());
     // and nobody gets past them without signing in
     for (const r of Object.keys(ENDPOINTS)) {
       const [method, url] = r.split(' ');
       expect((await app.inject({ method: method as 'GET', url: url.replace(':id', A), headers: { authorization: 'Bearer ' } })).statusCode).toBe(401);
+    }
+    // an API key is no test server key
+    for (const r of Object.keys(AGENT_ENDPOINTS).filter((k) => !AGENT_ENDPOINTS[k].open)) {
+      const [method, url] = r.split(' ');
+      for (const authorization of ['', 'Bearer ll_0123456789abcdef0123456789abcdef', 'Bearer lla_x']) {
+        expect((await app.inject({ method: method as 'POST', url: url.replace(':id', A), headers: { authorization } })).statusCode).toBe(401);
+      }
     }
     await app.close();
   });
@@ -62,7 +69,7 @@ describe('endpoint table', () => {
     for (const [r, rule] of Object.entries(ENDPOINTS)) {
       if (!r.startsWith('GET ') && !harmless.includes(r)) expect([r, rule.scope]).not.toEqual([r, 'read']);
     }
-    for (const r of Object.keys(ENDPOINTS).filter((k) => /users|tokens/.test(k))) expect(ENDPOINTS[r]).toMatchObject({ scope: 'admin', allSites: true });
+    for (const r of Object.keys(ENDPOINTS).filter((k) => /users|tokens|(POST|PUT|DELETE).*test-servers/.test(k))) expect(ENDPOINTS[r]).toMatchObject({ scope: 'admin', allSites: true });
   });
 });
 

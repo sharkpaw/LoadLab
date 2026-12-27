@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { GitCompare, OctagonX, RotateCcw, Square, Star, Trash2, TrendingUp, Zap } from 'lucide-react';
 import { api, errorText } from '../lib/api';
 import { ACTIVE_STATUSES, profileLabel, sourceLabel } from '../lib/constants';
-import { fmtBytes, fmtClock, fmtCompact, fmtDate, fmtDuration, fmtMs, fmtNum, fmtPct } from '../lib/format';
+import { fmtBytes, fmtClock, fmtCompact, fmtDate, fmtDuration, fmtMs, fmtNum, fmtPct, originText } from '../lib/format';
 import { t, tServer } from '../lib/i18n';
 import { Alert, Badge, Button, Card, Loading, PageHeader, PassBadge, Stat, StatusBadge, cx, useToast } from '../components/ui';
 import { useConfirmStart } from '../components/StartConfirm';
@@ -43,7 +43,7 @@ export default function RunDetailPage() {
   const [incident, setIncident] = useState<any>(null);
   const [breach, setBreach] = useState<any>(null);
   const [workers, setWorkers] = useState<{ total: number; claimed: number; ready: number } | null>(null);
-  const seen = useRef(new Set<number>());
+  const [offline, setOffline] = useState<string[]>([]);
 
   const loadRun = async () => {
     const r = await api.get(`/api/runs/${id}`);
@@ -54,16 +54,19 @@ export default function RunDetailPage() {
     return r;
   };
 
+  // a second can arrive twice: a test server that lost its connection completes it later
   const addPoints = (list: Point[]) => {
-    const fresh = list.filter((p) => !seen.current.has(p.t));
-    if (!fresh.length) return;
-    fresh.forEach((p) => seen.current.add(p.t));
-    setPoints((cur) => [...cur, ...fresh].sort((a, b) => a.t - b.t));
+    if (!list.length) return;
+    setPoints((cur) => {
+      const last = cur.at(-1)?.t ?? -1;
+      if (list.every((p) => p.t > last)) return [...cur, ...list];
+      return [...new Map([...cur, ...list].map((p) => [p.t, p])).values()].sort((a, b) => a.t - b.t);
+    });
   };
 
   useEffect(() => {
-    seen.current = new Set();
     setPoints([]);
+    setOffline([]);
     setLogs([]);
     setDebug([]);
     setBreach(null);
@@ -90,6 +93,7 @@ export default function RunDetailPage() {
           else if (ev.type === 'debug') setDebug((d) => [...d, ev.data]);
           else if (ev.type === 'isolation') setIncident(ev.data);
           else if (ev.type === 'breach') setBreach(ev.data);
+          else if (ev.type === 'offline') setOffline(ev.data);
           else if (ev.type === 'status') {
             setRun((x: any) => ({ ...x, status: ev.data.status, stopReason: ev.data.stopReason ?? x.stopReason }));
             if (ev.data.workers) setWorkers(ev.data.workers);
@@ -179,7 +183,7 @@ export default function RunDetailPage() {
             )}
           </span>
         }
-        subtitle={`${profileLabel(run.kind)} · ${sourceLabel(run.trigger)} · ${fmtDate(run.createdAt)}${run.shards > 1 ? ` · ${t('{n} workers', { n: run.shards })}` : run.workerId ? ` · ${run.workerId}` : ''}${run.externalRef ? ` · ${t('Reference: {ref}', { ref: run.externalRef })}` : ''}`}
+        subtitle={`${profileLabel(run.kind)} · ${sourceLabel(run.trigger)} · ${fmtDate(run.createdAt)}${run.testServerCount ? (s?.origin ? ` · ${originText(s)}` : ` · ${t('{n} test servers', { n: run.testServerCount })}`) : run.shards > 1 ? ` · ${t('{n} workers', { n: run.shards })}` : run.workerId ? ` · ${run.workerId}` : ''}${run.externalRef ? ` · ${t('Reference: {ref}', { ref: run.externalRef })}` : ''}`}
         actions={
           live ? (
             <>
@@ -243,11 +247,13 @@ export default function RunDetailPage() {
           <div className="mb-1 flex justify-between text-xs text-ink-3">
             <span>
               {run.status === 'queued'
-                ? run.shards > 1
+                ? run.testServerCount
+                  ? t('Waiting until the test servers of this test are free…')
+                  : run.shards > 1
                   ? t('Waiting for {n} free workers…', { n: run.shards })
                   : t('Waiting for a free worker…')
-                : run.status === 'starting' && run.shards > 1
-                  ? t('Starting on {n} workers ({ready} ready)…', { n: run.shards, ready: workers?.ready ?? 0 })
+                : run.status === 'starting' && (run.shards > 1 || run.testServerCount)
+                  ? t('Starting in {n} places ({ready} ready)…', { n: run.shards, ready: workers?.ready ?? 0 })
                   : t('Elapsed {time}', { time: fmtClock(Math.round(elapsed)) })}
               {meta.estDurationSec ? ` / ~${fmtClock(meta.estDurationSec)}` : ''}
             </span>
@@ -259,6 +265,11 @@ export default function RunDetailPage() {
         </div>
       )}
 
+      {live && offline.length > 0 && (
+        <div className="mb-4">
+          <Alert tone="warn">{t('No connection to {names}. The test goes on there; its measurements arrive when it is back. After a minute without connection the test ends.', { names: offline.join(', ') })}</Alert>
+        </div>
+      )}
       {run.error && (
         <div className="mb-4">
           <Alert tone="bad" title={t('Error')}>
@@ -399,26 +410,34 @@ export default function RunDetailPage() {
                 </Card>
               )}
               {s.workers?.length > 0 && (
-                <Card title={t('Workers')} pad={false} className="lg:col-span-2">
+                <Card title={t('Where the load came from')} pad={false} className="lg:col-span-2">
                   <SimpleTable
-                    head={[t('Worker'), t('Requests'), t('k6 CPU max'), t('k6 memory max'), t('Result')]}
-                    rows={s.workers.map((w: any) => [
-                      <span className="font-mono text-xs">
-                        {w.shard}. {w.workerId}
-                      </span>,
-                      fmtNum(w.requests),
-                      w.maxCpuPct != null ? `${Math.round(w.maxCpuPct)}%` : '—',
-                      fmtBytes(w.maxRssBytes),
-                      w.error ? (
-                        <span className="text-bad" title={w.error}>
-                          {t('failed')}
-                        </span>
-                      ) : (
-                        <Badge tone="good">{t('OK')}</Badge>
-                      ),
-                    ])}
+                    head={[t('Place'), t('Requests'), t('Connection time to the site'), t('k6 CPU max'), t('k6 memory max'), t('Result')]}
+                    rows={s.workers.map((w: any) => {
+                      const place = s.origin?.find((o: any) => o.id && o.id === w.testServerId);
+                      return [
+                        <span>
+                          {w.shard}. {w.workerId} <span className="text-xs text-ink-3">{place ? place.location : t('LoadLab itself')}</span>
+                        </span>,
+                        fmtNum(w.requests),
+                        fmtMs(w.connectMs),
+                        w.maxCpuPct != null ? `${Math.round(w.maxCpuPct)}%${w.cores ? ` / ${t('{n} cores', { n: fmtNum(w.cores, 1) })}` : ''}` : '—',
+                        fmtBytes(w.maxRssBytes),
+                        w.error ? (
+                          <span className="text-bad" title={tServer(w.error)}>
+                            {t('failed')}
+                          </span>
+                        ) : w.saturated ? (
+                          <Badge tone="warn">{t('at its limit')}</Badge>
+                        ) : (
+                          <Badge tone="good">{t('OK')}</Badge>
+                        ),
+                      ];
+                    })}
                   />
-                  <p className="px-4 py-2.5 text-xs text-ink-3">{t('Each worker ran an equal share of the load. Thresholds pass only if they passed on every worker.')}</p>
+                  <p className="px-4 py-2.5 text-xs text-ink-3">
+                    {t('Each place ran an equal share of the load. Response times include the network between that place and the site; the connection time shows how much. Thresholds pass only if they passed everywhere.')}
+                  </p>
                 </Card>
               )}
               {s.checks?.length > 0 && (
